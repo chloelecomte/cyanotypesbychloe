@@ -7,6 +7,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Autosaver, type SaveStatus } from '@/lib/negative-studio/autosave';
+import { backgroundMask } from '@/lib/negative-studio/background';
 import {
   buildLuts, fitAspect, grayIndex, histogram, orientedCanvas, previewPixels, type Crop, type Readings, type Source,
 } from '@/lib/negative-studio/canvas';
@@ -85,7 +86,7 @@ function activateState(st: State, id: number | null): Partial<State> {
 /** Every new photo starts from the default edits; the print setup (size, resolution, mirror…) carries over. */
 function newPhotoSettings(st: State): Settings {
   const d = structuredClone(DEFAULT_SETTINGS);
-  return refit({ ...st.settings, aspect: d.aspect, bw: d.bw, tone: d.tone }, st.profiles);
+  return refit({ ...st.settings, aspect: d.aspect, bw: d.bw, tone: d.tone, background: d.background }, st.profiles);
 }
 
 // Names some apps give files they hand over (Continuity Camera, pasted images) instead of a real file name.
@@ -189,7 +190,13 @@ function useStudioState({ user, data, repo }: { user: StudioUser; data: StudioDa
   const preview = useMemo(() => src && previewPixels(src, { rot, flip }, crop), [src, rot, flip, crop]);
   const gidx = useMemo(() => preview && grayIndex(preview, settings.bw), [preview, settings.bw]);
   const oriented = useMemo(() => cropping && src ? orientedCanvas(src, { rot, flip }) : null, [cropping, src, rot, flip]);
-  const hist = useMemo(() => gidx && histogram(gidx, tone), [gidx, tone]);
+  const background = settings.background;
+  /** How much of each preview pixel is subject (255) rather than removed background, or null when nothing is removed. */
+  const mask = useMemo(
+    () => preview && background.on ? backgroundMask(preview.rgb, preview.w, preview.h, background) : null,
+    [preview, background],
+  );
+  const hist = useMemo(() => gidx && histogram(gidx, tone, mask), [gidx, tone, mask]);
 
   // ---------- Photo tabs ----------
   /**
@@ -311,7 +318,7 @@ function useStudioState({ user, data, repo }: { user: StudioUser; data: StudioDa
   /** A small picture of the simulated print, for the library. */
   async function thumbnail(t: Tab) {
     try {
-      const blob = await jpeg(cyanotypePreview(t, settings.bw, luts.cyan, 360), 0.8);
+      const blob = await jpeg(cyanotypePreview(t, settings.bw, settings.background, luts, 360), 0.8);
       return await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = rej; r.readAsDataURL(blob); });
     } catch { return null; }
   }
@@ -580,10 +587,11 @@ function useStudioState({ user, data, repo }: { user: StudioUser; data: StudioDa
 
   return {
     user, status, settings, profiles, curves: st.curves, tabs, active, cropping, cropDraft,
-    profile, calibration, response, curve, tone, luts, preview, gidx, oriented, hist,
+    profile, calibration, response, curve, tone, luts, preview, gidx, mask, oriented, hist,
     canUndo: st.history.past.length > 0, canRedo: st.history.future.length > 0, undo, redo,
     setBw: (bw: Settings['bw']) => setSettings('bw:' + changedKey(settings.bw, bw), () => ({ bw })),
     setTone: (tone: Settings['tone']) => setSettings('tone:' + changedKey(settings.tone, tone), () => ({ tone })),
+    setBackground: (b: Partial<Settings['background']>) => setSettings('background:' + Object.keys(b).join(), s => ({ background: { ...s.background, ...b } })),
     resetTone: () => setSettings('reset-tone', () => ({ tone: structuredClone(DEFAULT_SETTINGS.tone) })),
     setPrint: (p: Partial<Settings['print']>) => setSettings('print:' + Object.keys(p).join(), s => ({ print: { ...s.print, ...p } })),
     // Not edits, so they stay out of the undo history.

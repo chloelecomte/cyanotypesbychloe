@@ -14,7 +14,8 @@ export type Orientation = { rot: number; flip: boolean };
 export type Fn = (x: number) => number;
 
 // ---------- LUTs ----------
-export type Luts = { pos: Uint8ClampedArray; neg: Uint8ClampedArray; cyan: Uint8ClampedArray; grad: Uint8ClampedArray };
+/** `clear` is the print colour under clear film, where a removed background prints. */
+export type Luts = { pos: Uint8ClampedArray; neg: Uint8ClampedArray; cyan: Uint8ClampedArray; grad: Uint8ClampedArray; clear: RGB };
 
 export function buildLuts(tone: Fn, curve: Fn, response: Fn, calibration: Calibration | null): Luts {
   const pos = new Uint8ClampedArray(N), neg = new Uint8ClampedArray(N), cyan = new Uint8ClampedArray(N * 3);
@@ -27,7 +28,8 @@ export function buildLuts(tone: Fn, curve: Fn, response: Fn, calibration: Calibr
     const gi = Math.round(clamp(response(n2)) * 1023) * 3;
     cyan[i * 3] = grad[gi]; cyan[i * 3 + 1] = grad[gi + 1]; cyan[i * 3 + 2] = grad[gi + 2];
   }
-  return { pos, neg, cyan, grad };
+  const gi = Math.round(clamp(response(1)) * 1023) * 3, clear: RGB = [grad[gi], grad[gi + 1], grad[gi + 2]];
+  return { pos, neg, cyan, grad, clear };
 }
 
 /** CSS colour of print darkness d (0 = paper, 1 = full blue) on the gradient LUT. */
@@ -106,7 +108,11 @@ export function grayIndex(p: Preview, bw: Settings['bw']) {
 function sizeCanvas(c: HTMLCanvasElement, w: number, h: number) {
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
 }
-export function renderView(c: HTMLCanvasElement, p: Preview, gidx: Uint16Array, luts: Luts, view: View, split: number) {
+/**
+ * Draws the preview in one of the views. Where `mask` (255 = subject) marks background, the
+ * negative is clear film: white in the negative, full blue in the print, black in the B&W.
+ */
+export function renderView(c: HTMLCanvasElement, p: Preview, gidx: Uint16Array, luts: Luts, view: View, split: number, mask: Uint8ClampedArray | null = null) {
   const { w, h, rgb } = p, ctx = c.getContext('2d')!;
   sizeCanvas(c, w, h);
   const img = ctx.createImageData(w, h), d = img.data, splitX = Math.round(split * w);
@@ -116,6 +122,10 @@ export function renderView(c: HTMLCanvasElement, p: Preview, gidx: Uint16Array, 
     if (mode === 'orig') { d[j] = rgb[j]; d[j + 1] = rgb[j + 1]; d[j + 2] = rgb[j + 2]; }
     else if (mode === 'cyan') { const k = gidx[i] * 3; d[j] = luts.cyan[k]; d[j + 1] = luts.cyan[k + 1]; d[j + 2] = luts.cyan[k + 2]; }
     else { const g = mode === 'neg' ? luts.neg[gidx[i]] : luts.pos[gidx[i]]; d[j] = d[j + 1] = d[j + 2] = g; }
+    if (mask && mask[i] < 255 && mode !== 'orig') {
+      const a = mask[i] / 255, [r, g, b] = mode === 'cyan' ? luts.clear : mode === 'neg' ? [255, 255, 255] : [0, 0, 0];
+      d[j] = d[j] * a + r * (1 - a); d[j + 1] = d[j + 1] * a + g * (1 - a); d[j + 2] = d[j + 2] * a + b * (1 - a);
+    }
     d[j + 3] = 255;
   }
   ctx.putImageData(img, 0, 0);
@@ -159,11 +169,11 @@ export function renderCrop(c: HTMLCanvasElement, oriented: HTMLCanvasElement, cr
 const CURVE_PAD = 14;
 const GRID = '#2b3037', DIAGONAL = '#4a515b', LINE = '#8fb6ee', DOT = '#17191c';
 
-/** Where the photo's tones sit on the curve's input axis, as 64 bars scaled to the tallest. */
-export function histogram(gidx: Uint16Array, tone: Fn) {
+/** Where the photo's tones sit on the curve's input axis, as 64 bars scaled to the tallest. A removed background (`mask` < 128) isn't counted. */
+export function histogram(gidx: Uint16Array, tone: Fn, mask: Uint8ClampedArray | null = null) {
   const h = new Float32Array(64), toneIdx = new Uint8Array(N);
   for (let i = 0; i < N; i++) toneIdx[i] = Math.min(63, (1 - tone(i / (N - 1))) * 64);
-  for (let i = 0; i < gidx.length; i += 3) h[toneIdx[gidx[i]]]++;
+  for (let i = 0; i < gidx.length; i += 3) if (!mask || mask[i] >= 128) h[toneIdx[gidx[i]]]++;
   let mx = 0; for (let i = 0; i < 64; i++) mx = Math.max(mx, h[i]);
   for (let i = 0; i < 64; i++) h[i] /= mx || 1;
   return h;
