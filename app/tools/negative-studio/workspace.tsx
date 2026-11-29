@@ -93,7 +93,7 @@ function ViewBar() {
   const mod = typeof navigator !== 'undefined' && /Mac|iP/.test(navigator.platform) ? '⌘' : 'Ctrl+';
   function savePreview() {
     if (!active) return;
-    run(async () => download(await jpeg(cyanotypePreview(active, settings.bw, luts.cyan)), `${active.name}_cyanotype-preview.jpg`));
+    run(async () => download(await jpeg(cyanotypePreview(active, settings.bw, settings.background, luts)), `${active.name}_cyanotype-preview.jpg`));
   }
   return (
     <div className="flex items-center gap-3 border-b px-3 py-2">
@@ -154,7 +154,7 @@ function cursorFor(h: { ex: Side; ey: Side } | null, inside: boolean) {
 }
 
 function Stage() {
-  const { settings, active, cropping, cropDraft, oriented, preview, gidx, luts, setSplit, setCropDraft, finishCrop } = useStudio();
+  const { settings, active, cropping, cropDraft, oriented, preview, gidx, mask, luts, setSplit, setCropDraft, finishCrop } = useStudio();
   const stage = useRef<HTMLDivElement>(null), view = useRef<HTMLCanvasElement>(null), drag = useRef<Drag | null>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [cursor, setCursor] = useState('crosshair');
@@ -169,8 +169,8 @@ function Stage() {
   }, []);
   useEffect(() => {
     if (cropping && oriented) renderCrop(view.current!, oriented, cropDraft ?? null, scale);
-    else if (preview && gidx) renderView(view.current!, preview, gidx, luts, settings.view, settings.split);
-  }, [cropping, oriented, cropDraft, scale, preview, gidx, luts, settings.view, settings.split]);
+    else if (preview && gidx) renderView(view.current!, preview, gidx, luts, settings.view, settings.split, mask);
+  }, [cropping, oriented, cropDraft, scale, preview, gidx, mask, luts, settings.view, settings.split]);
 
   // Pointer events land on the whole stage, so a crop corner at the photo's edge can be grabbed from just outside it.
   function point(e: React.PointerEvent) {

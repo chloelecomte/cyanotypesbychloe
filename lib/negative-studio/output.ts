@@ -1,6 +1,7 @@
 // Full-resolution output: the printable negative, step tablets and the calibration sheet, plus
 // saving and printing them.
-import { clamp } from './math';
+import { backgroundMask, type Background } from './background';
+import { clamp, type RGB } from './math';
 import { cropPx, drawOriented, grayWeights, N, type Crop, type Fn, type Orientation, type Source } from './canvas';
 import { withPhys } from './files';
 import { LABEL_TEXT, printedLabels, sheetLayout as copiesLayout, sheetLabels } from './sheet';
@@ -53,8 +54,27 @@ function mirrored(canvas: HTMLCanvasElement) {
   return m;
 }
 
-/** The photo as a negative, `Wpx` × `Hpx`: inverted and curved, not mirrored. */
-function negativeImage(photo: Photo, Wpx: number, Hpx: number, bw: Settings['bw'], neg: Uint8ClampedArray) {
+/** Background masks are worked out at most this many pixels on the long side, then scaled up. */
+const MASK_MAX = 4000;
+/** The photo's background as a `w` × `h` layer of colour `rgb`, transparent over the subject. */
+function backgroundLayer(photo: Photo, bg: Background, w: number, h: number, rgb: RGB) {
+  const s = Math.min(1, MASK_MAX / Math.max(w, h)), cp = cropPx(photo.src, photo.rot, photo.crop);
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s));
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  drawOriented(ctx, photo.src, photo, c.width / cp.w, cp.x, cp.y);
+  const id = ctx.getImageData(0, 0, c.width, c.height), d = id.data, mask = backgroundMask(d, c.width, c.height, bg);
+  for (let i = 0, j = 0; i < mask.length; i++, j += 4) { d[j] = rgb[0]; d[j + 1] = rgb[1]; d[j + 2] = rgb[2]; d[j + 3] = 255 - mask[i]; }
+  ctx.putImageData(id, 0, 0);
+  return c;
+}
+function coverBackground(ctx: CanvasRenderingContext2D, photo: Photo, bg: Background, w: number, h: number, rgb: RGB) {
+  if (!bg.on) return;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(backgroundLayer(photo, bg, w, h, rgb), 0, 0, w, h);
+}
+
+/** The photo as a negative, `Wpx` × `Hpx`: inverted and curved, not mirrored. A removed background is clear film (white). */
+function negativeImage(photo: Photo, Wpx: number, Hpx: number, bw: Settings['bw'], bg: Background, neg: Uint8ClampedArray) {
   const tmp = document.createElement('canvas'); tmp.width = Wpx; tmp.height = Hpx;
   const tctx = tmp.getContext('2d', { willReadFrequently: true })!, cp = cropPx(photo.src, photo.rot, photo.crop);
   drawOriented(tctx, photo.src, photo, Wpx / cp.w, cp.x, cp.y);
@@ -64,6 +84,7 @@ function negativeImage(photo: Photo, Wpx: number, Hpx: number, bw: Settings['bw'
     d[j] = d[j + 1] = d[j + 2] = v; d[j + 3] = 255;
   }
   tctx.putImageData(id, 0, 0);
+  coverBackground(tctx, photo, bg, Wpx, Hpx, [255, 255, 255]);
   return tmp;
 }
 const tooLarge = (w: number, h: number) => {
@@ -71,8 +92,8 @@ const tooLarge = (w: number, h: number) => {
 };
 
 /** The negative at print resolution: border, inverted and curved image, optional tablet, mirrored if asked. */
-export function buildNegative(photo: Photo, p: PrintSettings, bw: Settings['bw'], neg: Uint8ClampedArray, curve: Fn) {
-  if (p.layout === 'sheet') return buildSheet(photo, p, bw, neg);
+export function buildNegative(photo: Photo, p: PrintSettings, bw: Settings['bw'], bg: Background, neg: Uint8ClampedArray, curve: Fn) {
+  if (p.layout === 'sheet') return buildSheet(photo, p, bw, bg, neg);
   const dpi = +p.dpi, { Wpx, Hpx } = printDims(p, photo);
   const b = Math.round(p.border * dpi), gap = Math.round(0.15 * dpi), tH = Math.round(0.4 * dpi);
   const TW = Wpx + 2 * b, TH = Hpx + 2 * b + (p.tablet ? gap + tH : 0);
@@ -80,7 +101,7 @@ export function buildNegative(photo: Photo, p: PrintSettings, bw: Settings['bw']
   const out = document.createElement('canvas'); out.width = TW; out.height = TH;
   const octx = out.getContext('2d')!;
   octx.fillStyle = p.borderType === 'black' ? '#000' : '#fff'; octx.fillRect(0, 0, TW, TH);
-  octx.drawImage(negativeImage(photo, Wpx, Hpx, bw, neg), b, b);
+  octx.drawImage(negativeImage(photo, Wpx, Hpx, bw, bg, neg), b, b);
   if (p.tablet) drawTablet(octx, curve, b, b + Hpx + gap, Wpx, tH, p.tabletCorr, Math.round(tH * 0.28));
   return p.mirror ? mirrored(out) : out;
 }
@@ -92,7 +113,7 @@ export function photoSheet(p: PrintSettings, photo: Photo | null) {
 }
 
 /** A sheet of copies of the negative, each with its label underneath, on the paper size. */
-function buildSheet(photo: Photo, p: PrintSettings, bw: Settings['bw'], neg: Uint8ClampedArray) {
+function buildSheet(photo: Photo, p: PrintSettings, bw: Settings['bw'], bg: Background, neg: Uint8ClampedArray) {
   const dpi = +p.dpi, L = photoSheet(p, photo);
   if (L.error) throw new Error(L.error);
   const px = (inches: number) => Math.round(inches * dpi), W = px(L.paper.w), H = px(L.paper.h);
@@ -100,7 +121,7 @@ function buildSheet(photo: Photo, p: PrintSettings, bw: Settings['bw'], neg: Uin
   const out = document.createElement('canvas'); out.width = W; out.height = H;
   const ctx = out.getContext('2d')!, black = p.borderType === 'black';
   ctx.fillStyle = black ? '#000' : '#fff'; ctx.fillRect(0, 0, W, H);
-  const tile = negativeImage(photo, px(L.photo.w), px(L.photo.h), bw, neg), labels = sheetLabels(printedLabels(p.sheet), L.cells.length);
+  const tile = negativeImage(photo, px(L.photo.w), px(L.photo.h), bw, bg, neg), labels = sheetLabels(printedLabels(p.sheet), L.cells.length);
   // Labels print as blue text on white paper with a black border (clear film), white text on blue with a clear one.
   ctx.fillStyle = black ? '#fff' : '#000'; ctx.font = `${px(LABEL_TEXT)}px Helvetica,Arial,sans-serif`;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -122,7 +143,8 @@ export function negativeName(name: string, p: PrintSettings, photo: Photo) {
 }
 
 /** The simulated cyanotype print, for reference: up to `maxEdge` px on the long side, not mirrored. */
-export function cyanotypePreview(photo: Photo, bw: Settings['bw'], cyan: Uint8ClampedArray, maxEdge = 3000) {
+export function cyanotypePreview(photo: Photo, bw: Settings['bw'], bg: Background, luts: { cyan: Uint8ClampedArray; clear: RGB }, maxEdge = 3000) {
+  const { cyan } = luts;
   const cp = cropPx(photo.src, photo.rot, photo.crop), s = Math.min(1, maxEdge / Math.max(cp.w, cp.h));
   const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(cp.w * s)); c.height = Math.max(1, Math.round(cp.h * s));
   const ctx = c.getContext('2d', { willReadFrequently: true })!;
@@ -133,6 +155,7 @@ export function cyanotypePreview(photo: Photo, bw: Settings['bw'], cyan: Uint8Cl
     d[j] = cyan[i]; d[j + 1] = cyan[i + 1]; d[j + 2] = cyan[i + 2]; d[j + 3] = 255;
   }
   ctx.putImageData(id, 0, 0);
+  coverBackground(ctx, photo, bg, c.width, c.height, luts.clear);
   return c;
 }
 export async function jpeg(canvas: HTMLCanvasElement, quality = 0.92) {

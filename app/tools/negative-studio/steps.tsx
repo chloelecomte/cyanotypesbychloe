@@ -171,6 +171,29 @@ function ToneStep() {
           format={format} onChange={v => setTone({ ...tone, [k]: v })} />
       ))}
       <Button variant="outline" size="xs" className="mt-2" onClick={resetTone}>Reset tone</Button>
+      <BackgroundControls />
+    </>
+  );
+}
+
+function BackgroundControls() {
+  const { settings: { background: bg }, active, setBackground } = useStudio();
+  const id = useId(), def = DEFAULT_SETTINGS.background;
+  return (
+    <>
+      <SubHeading>Background</SubHeading>
+      <CheckRow id={id} checked={bg.on} disabled={!active} onChange={on => setBackground({ on })}>
+        Remove the background — it prints as clear film (full blue)
+      </CheckRow>
+      <Tip className="mt-1.5">For a subject on a plain background, like a pressed flower scanned on white paper. Light areas inside the subject stay as they are.</Tip>
+      {bg.on && <>
+        <SliderRow label="Tolerance" value={bg.tolerance} min={2} max={120} step={1} def={def.tolerance} format={v => String(Math.round(v))}
+          hint="How different from the background a colour can be and still be removed. Raise it if shadows or a tint around the edges stay; lower it if the subject's edges get eaten."
+          onChange={tolerance => setBackground({ tolerance })} />
+        <SliderRow label="Edge softness" value={bg.soften} min={0} max={10} step={0.5} def={def.soften} format={v => v.toFixed(1)}
+          hint="Blends the subject's edge into the background instead of cutting it sharply."
+          onChange={soften => setBackground({ soften })} />
+      </>}
     </>
   );
 }
@@ -324,7 +347,7 @@ function CheckRow({ id, checked, onChange, disabled, className, children }: {
 }
 
 function PrintStep() {
-  const s = useStudio(), { settings: { print: p, bw }, active, luts, curve } = s;
+  const s = useStudio(), { settings: { print: p, bw, background }, active, luts, curve } = s;
   const ids = { width: useId(), dpi: useId(), border: useId(), type: useId(), mirror: useId(), tablet: useId(), corr: useId() };
   const [saving, runSave] = useBusy(), [printing, runPrint] = useBusy();
   const sheet = p.layout === 'sheet', layout = sheet ? photoSheet(p, active) : null;
@@ -333,14 +356,14 @@ function PrintStep() {
   function savePng() {
     if (!active) return toast('Open a photo first.');
     if (layout?.error) return toast.error(layout.error);
-    runSave(async () => download(await pngWithDpi(buildNegative(active, p, bw, luts.neg, curve), +p.dpi), negativeName(active.name, p, active)));
+    runSave(async () => download(await pngWithDpi(buildNegative(active, p, bw, background, luts.neg, curve), +p.dpi), negativeName(active.name, p, active)));
   }
   function printNow() {
     if (!active) return toast('Open a photo first.');
     if (layout?.error) return toast.error(layout.error);
     const win = window.open('', '_blank');
     if (!win) return toast.error('Allow pop-ups for this site to print.');
-    runPrint(() => printInWindow(win, buildNegative(active, p, bw, luts.neg, curve), +p.dpi, 'Negative', sheet ? '0' : '0.25in'));
+    runPrint(() => printInWindow(win, buildNegative(active, p, bw, background, luts.neg, curve), +p.dpi, 'Negative', sheet ? '0' : '0.25in'));
   }
 
   return (

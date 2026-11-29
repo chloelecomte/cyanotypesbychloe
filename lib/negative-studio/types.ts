@@ -1,3 +1,4 @@
+import { DEFAULT_BACKGROUND, type Background } from './background';
 import type { Pt, RGB } from './math';
 import type { NegativeRecipe } from './negatives';
 import type { ProcessModel, Tone } from './pipeline';
@@ -18,6 +19,8 @@ export type Settings = CurveState & {
   aspect: string;
   bw: { r: number; g: number; b: number };
   tone: Tone;
+  /** Background removal: the plain background around the subject prints as clear film. */
+  background: Background;
   /** 'model' (generic estimate) or a process profile id. */
   profile: string;
   model: ProcessModel;
@@ -70,6 +73,7 @@ export const DEFAULT_SETTINGS: Settings = {
   aspect: 'free',
   bw: { r: 30, g: 59, b: 11 },
   tone: { exposure: 0, contrast: 0, highlights: 0, shadows: 0, black: 0, white: 100, mid: 1 },
+  background: { ...DEFAULT_BACKGROUND },
   curve: null, curveAuto: true,
   profile: 'model',
   model: { exposure: 0, range: 0.75 },

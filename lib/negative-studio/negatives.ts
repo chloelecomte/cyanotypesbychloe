@@ -6,7 +6,7 @@ import type { Pt } from './math';
 import { DEFAULT_SETTINGS, mergeSettings, type Settings } from './types';
 
 /** The edits that belong to one photo; the other settings (view, split…) are the editor's. */
-export const PHOTO_KEYS = ['aspect', 'bw', 'tone', 'curve', 'curveAuto', 'print'] as const;
+export const PHOTO_KEYS = ['aspect', 'bw', 'tone', 'background', 'curve', 'curveAuto', 'print'] as const;
 export type PhotoSettings = Pick<Settings, typeof PHOTO_KEYS[number]>;
 export const photoSettings = (s: Settings) => structuredClone(Object.fromEntries(PHOTO_KEYS.map(k => [k, s[k]]))) as PhotoSettings;
 /**
