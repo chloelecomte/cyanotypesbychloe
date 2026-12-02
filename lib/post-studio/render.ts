@@ -89,7 +89,8 @@ export function drawPost(ctx: CanvasRenderingContext2D, d: Design, cells: Cell[]
   });
 }
 
-export type ExportSettings = { scale: 1 | 2 | 3; type: 'jpeg' | 'png' };
+/** `photoOnly` (border posts only) saves each photo by itself, at its own shape and full size, with no border. */
+export type ExportSettings = { scale: 1 | 2 | 3; type: 'jpeg' | 'png'; photoOnly: boolean };
 
 export async function exportPost(d: Design, cells: Cell[], photos: Map<number, Photo>, ex: ExportSettings): Promise<Blob> {
   const f = format(d.format), c = document.createElement('canvas');
@@ -98,10 +99,22 @@ export async function exportPost(d: Design, cells: Cell[], photos: Map<number, P
   return encode(c, ex.type);
 }
 
+/** Just the photo, straightened and edited if it was, at its own shape and full size. */
+export async function exportPhoto(p: Photo, ex: ExportSettings): Promise<Blob> {
+  const c = document.createElement('canvas');
+  c.width = p.w; c.height = p.h;
+  c.getContext('2d')!.drawImage(p.src, 0, 0);
+  return encode(c, ex.type);
+}
+
+const safeName = (base: string) => base.replace(/[^\w\- ]+/g, '').trim() || 'post';
+const extension = (ex: ExportSettings) => (ex.type === 'jpeg' ? 'jpg' : 'png');
+export const photoExportName = (p: Photo, ex: ExportSettings) => `${safeName(p.name)}${p.fix ? ' - edited' : ''}.${extension(ex)}`;
+
 export function exportName(base: string, d: Design, ex: ExportSettings, slide?: number) {
-  const safe = base.replace(/[^\w\- ]+/g, '').trim() || 'post';
+  const safe = safeName(base);
   const part = slide == null ? '' : ` - ${String(slide + 1).padStart(2, '0')} of ${d.carousel.slides}`;
-  return `${safe} - ${d.mode} ${format(d.format).ratio.replace(':', 'x')}${part}.${ex.type === 'jpeg' ? 'jpg' : 'png'}`;
+  return `${safe} - ${d.mode} ${format(d.format).ratio.replace(':', 'x')}${part}.${extension(ex)}`;
 }
 
 /**

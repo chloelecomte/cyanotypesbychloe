@@ -3,14 +3,14 @@
 // The left-hand side: layout, background, photos and export.
 import { useRef, useState } from 'react';
 import {
-  ArrowDownToLine, ArrowUpToLine, Columns2, Crop, Download, Frame, GalleryHorizontal, Images, LayoutGrid, MoveVertical, Plus, RectangleHorizontal, RotateCcw, Rows2, Share, Shuffle, Square, Trash2, X,
+  ArrowDownToLine, ArrowUpToLine, Columns2, Crop, Download, Frame, GalleryHorizontal, Image as ImageIcon, Images, LayoutGrid, MoveVertical, Plus, RectangleHorizontal, RotateCcw, Rows2, Share, Shuffle, Square, Trash2, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { CELL_RATIOS, FORMATS, format, NO_VIEW, type CellRatio, type FormatId } from '@/lib/post-studio/layout';
 import { LAYOUTS, layoutBoxes, slidesOf } from '@/lib/post-studio/carousel';
-import { exportName, exportPost, exportSlides, type Cell, type ExportSettings, type Photo } from '@/lib/post-studio/render';
+import { exportName, exportPhoto, exportPost, exportSlides, photoExportName, type Cell, type ExportSettings, type Photo } from '@/lib/post-studio/render';
 import { download } from '@/lib/negative-studio/output';
 import { downloadAll } from '@/lib/panels/panels';
 import { cn } from '@/lib/utils';
@@ -297,6 +297,7 @@ function ExportControls({ s }: { s: PostState }) {
   });
   const f = format(d.format);
   const carousel = d.mode === 'carousel';
+  const photoOnly = d.mode === 'border' && ex.photoOnly;
   const empty = d.mode === 'border' ? !borderPhoto : !(carousel ? frames : cells).some(c => c.photoId != null);
 
   /** Every file the Download (or Download all) button makes, in order. */
@@ -306,6 +307,10 @@ function ExportControls({ s }: { s: PostState }) {
       return (await exportSlides(d, frames, photoMap, ex)).map((blob, i) => ({ blob, name: exportName(name, d, ex, i) }));
     }
     const out = [];
+    if (photoOnly) {
+      for (const p of all ? photos : borderPhoto ? [borderPhoto] : []) out.push({ blob: await exportPhoto(p, ex), name: photoExportName(p, ex) });
+      return out;
+    }
     for (const j of jobs(all)) out.push({ blob: await exportPost(d, j.cells, photoMap, ex), name: exportName(j.name, d, ex) });
     return out;
   }
@@ -322,7 +327,7 @@ function ExportControls({ s }: { s: PostState }) {
   async function save(all: boolean) {
     const list = await files(all);
     await downloadAll(list, download);
-    if (list.length > 1) toast.success(`Saved ${list.length} ${carousel ? 'slides' : 'posts'}`);
+    if (list.length > 1) toast.success(`Saved ${list.length} ${carousel ? 'slides' : photoOnly ? 'photos' : 'posts'}`);
   }
 
   // Sharing needs a recent tap, which a slow export can outlast; then the file is kept for a second tap.
@@ -344,24 +349,32 @@ function ExportControls({ s }: { s: PostState }) {
   return <>
     <SubHeading className="mt-5">Export</SubHeading>
     <div className="grid gap-2">
-      <ToggleGroup type="single" variant="outline" size="sm" className="w-full" value={String(ex.scale)} onValueChange={v => v && s.setEx(x => ({ ...x, scale: +v as ExportSettings['scale'] }))} aria-label="Size">
+      {d.mode === 'border' && (
+        <ToggleGroup type="single" variant="outline" size="sm" className="w-full" value={photoOnly ? 'photo' : 'post'} onValueChange={v => v && s.setEx(x => ({ ...x, photoOnly: v === 'photo' }))} aria-label="What to save">
+          <ToggleGroupItem value="post" className={cn('flex-1 text-xs', onItem)}><Square />With border</ToggleGroupItem>
+          <ToggleGroupItem value="photo" className={cn('flex-1 text-xs', onItem)}><ImageIcon />Photo only</ToggleGroupItem>
+        </ToggleGroup>
+      )}
+      {!photoOnly && <ToggleGroup type="single" variant="outline" size="sm" className="w-full" value={String(ex.scale)} onValueChange={v => v && s.setEx(x => ({ ...x, scale: +v as ExportSettings['scale'] }))} aria-label="Size">
         {([1, 2, 3] as const).map(k => (
           <ToggleGroupItem key={k} value={String(k)} className={cn('flex-1 text-xs', onItem)}>{f.w * k} × {f.h * k}</ToggleGroupItem>
         ))}
-      </ToggleGroup>
+      </ToggleGroup>}
       <ToggleGroup type="single" variant="outline" size="sm" className="w-full" value={ex.type} onValueChange={v => v && s.setEx(x => ({ ...x, type: v as ExportSettings['type'] }))} aria-label="File type">
         <ToggleGroupItem value="jpeg" className={cn('flex-1 text-xs', onItem)}>JPEG</ToggleGroupItem>
         <ToggleGroupItem value="png" className={cn('flex-1 text-xs', onItem)}>PNG</ToggleGroupItem>
       </ToggleGroup>
       <Tip>
-        Instagram shows posts {f.w} px wide; a larger file keeps a little more detail after Instagram compresses it.
+        {photoOnly
+          ? <>Saves the photo by itself, straightened and edited if you did, at its own shape and full size{borderPhoto && <> ({borderPhoto.w} × {borderPhoto.h})</>}, with no border.</>
+          : <>Instagram shows posts {f.w} px wide; a larger file keeps a little more detail after Instagram compresses it.</>}
         {carousel && <> The carousel saves as {d.carousel.slides} numbered slides; add them to one post in that order.</>}
       </Tip>
       <BusyButton busy={busy} icon={<Download />} disabled={empty} onClick={() => run(() => save(false))}>
         {carousel ? `Download ${d.carousel.slides} slides` : 'Download'}
       </BusyButton>
       {d.mode === 'border' && photos.length > 1 && (
-        <Button variant="outline" disabled={busy} onClick={() => run(() => save(true))}><Images />Download all {photos.length}</Button>
+        <Button variant="outline" disabled={busy} onClick={() => run(() => save(true))}><Images />Download all {photos.length}{photoOnly && ' photos'}</Button>
       )}
       {canShare && <Button variant="outline" disabled={busy || empty} onClick={() => run(share)}><Share />Share…</Button>}
     </div>

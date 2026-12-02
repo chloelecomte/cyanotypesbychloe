@@ -5,9 +5,11 @@ import type { Pixels } from './straighten';
 /** Paper brightness across the photo, as c0 + c1·u + c2·v + c3·u² + c4·uv + c5·v², u and v from −1 to 1. */
 export type Light = { c: number[]; ref: number };
 
+/**
+ * Every setting is a slider, and all at 0 leave the photo as it was. Making the paper white is done
+ * with Exposure, Warmth and Tint (see `balanceFor`), so after Auto the sliders show what it changed.
+ */
 export type Edit = {
-  /** The paper's colour in the photo (0–255), which becomes near-white; null leaves colours as they are. */
-  white: [number, number, number] | null;
   /** The level (0–255) that becomes the deepest tone. */
   black: number;
   light: Light | null;
@@ -18,7 +20,7 @@ export type Edit = {
 };
 
 export const NO_EDIT: Edit = {
-  white: null, black: 0, light: null, flatten: 0,
+  black: 0, light: null, flatten: 0,
   exposure: 0, contrast: 0, highlights: 0, shadows: 0, warmth: 0, tint: 0, saturation: 0,
 };
 
@@ -27,6 +29,33 @@ const PAPER = 246;
 const luma = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 /** How blue a colour is next to its red and green. Bare paper is about neutral; cyanotype tones are well above. */
 const blueness = (r: number, g: number, b: number) => b - (r + g) / 2;
+
+/** How strongly the Warmth and Tint sliders, at ±1, push the channels apart. */
+const WARM = 0.15, TINT_G = 0.12, TINT_RB = 0.06;
+export const EXPOSURE_RANGE = 2;
+
+/** The gain on each channel from Exposure, Warmth and Tint. */
+function gains(e: Pick<Edit, 'exposure' | 'warmth' | 'tint'>): [number, number, number] {
+  const ev = Math.pow(2, e.exposure / 2.2), rb = 1 + TINT_RB * e.tint;
+  return [ev * (1 + WARM * e.warmth) * rb, ev * (1 - TINT_G * e.tint), ev * (1 - WARM * e.warmth) * rb];
+}
+
+/**
+ * The Exposure, Warmth and Tint that turn the paper colour `white` (as it is in the photo, 0–255)
+ * into clean near-white paper. Each stays within its slider's range, so a very strong cast is only
+ * mostly taken out.
+ */
+export function balanceFor(white: [number, number, number]): Pick<Edit, 'exposure' | 'warmth' | 'tint'> {
+  const [r, g, b] = white.map(v => PAPER / Math.max(1, v));
+  const clamp = (v: number, m: number) => Math.max(-m, Math.min(m, v));
+  // Warmth sets red against blue; tint sets green against the two; exposure the overall level.
+  const rho = r / b, warmth = clamp((rho - 1) / (WARM * (rho + 1)), 1);
+  const rbMean = Math.sqrt(r * b) / Math.sqrt((1 + WARM * warmth) * (1 - WARM * warmth));
+  const sigma = rbMean / g, tint = clamp((sigma - 1) / (TINT_RB + TINT_G * sigma), 1);
+  const level = (rbMean / (1 + TINT_RB * tint) + g / (1 - TINT_G * tint)) / 2;
+  const round = (v: number) => Math.round(v * 100) / 100;
+  return { exposure: round(clamp(2.2 * Math.log2(level), EXPOSURE_RANGE)), warmth: round(warmth), tint: round(tint) };
+}
 
 /**
  * Works out a starting edit from the photo: the light's unevenness, the paper colour and a
@@ -51,7 +80,7 @@ export function autoEdit(px: Pixels): Edit {
     const f = lightGain(light, 1, i % w, Math.floor(i / w), w, h);
     sr += r * f; sg += g * f; sb += b * f; k++;
   }
-  let white: Edit['white'] = null;
+  let white: [number, number, number];
   if (k > n * 0.002) {
     white = [sr / k, sg / k, sb / k];
   } else {
@@ -61,20 +90,21 @@ export function autoEdit(px: Pixels): Edit {
   }
   // Don't let a stray colour swing things too far: each channel moves at most 15% against the others.
   const mean = (white[0] + white[1] + white[2]) / 3;
-  white = white.map(v => Math.min(mean * 1.15, Math.max(mean / 1.15, v))) as Edit['white'];
+  white = white.map(v => Math.min(mean * 1.15, Math.max(mean / 1.15, v))) as [number, number, number];
+  const balance = balanceFor(white);
 
   // The black point: a little under the darkest tones (after the white balance), so the deepest
   // blues go deep without clipping. Phones lift the shadows with flare, which this takes back out.
-  const g = white!.map(v => PAPER / v);
+  const g = gains(balance);
   const dark = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const f = lightGain(light, 1, i % w, Math.floor(i / w), w, h);
     dark[i] = luma(data[i * 4] * g[0], data[i * 4 + 1] * g[1], data[i * 4 + 2] * g[2]) * f;
   }
   dark.sort();
-  const black = Math.max(0, Math.min(70, dark[Math.floor(n * 0.002)] * 0.7));
+  const black = Math.round(Math.max(0, Math.min(70, dark[Math.floor(n * 0.002)] * 0.7)));
 
-  return { ...NO_EDIT, white, black, light, flatten: light ? 1 : 0 };
+  return { ...NO_EDIT, ...balance, black, light, flatten: light ? 1 : 0 };
 }
 
 /**
@@ -176,22 +206,17 @@ function toneCurve(e: Edit) {
 /** Applies an edit to a photo of the paper, returning a new image. */
 export function applyEdit(px: Pixels, e: Edit): Pixels {
   const { data, width: w, height: h } = px, out = new Uint8ClampedArray(data.length);
-  const base = e.white ? e.white.map(v => PAPER / Math.max(1, v)) : [1, 1, 1];
-  const gain = [
-    base[0] * (1 + 0.12 * e.warmth) * (1 + 0.04 * e.tint),
-    base[1] * (1 - 0.08 * e.tint),
-    base[2] * (1 - 0.12 * e.warmth) * (1 + 0.04 * e.tint),
-  ];
-  const black = e.black / 255, span = 1 / Math.max(0.05, 1 - black), ev = Math.pow(2, e.exposure / 2.2);
+  const gain = gains(e);
+  const black = e.black / 255, span = 1 / Math.max(0.05, 1 - black);
   const lut = toneCurve(e), sat = 1 + e.saturation;
   const flat = e.light && e.flatten > 0;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = (y * w + x) * 4, f = flat ? lightGain(e.light, e.flatten, x, y, w, h) : 1;
       let r = data[i] * gain[0] * f / 255, g = data[i + 1] * gain[1] * f / 255, b = data[i + 2] * gain[2] * f / 255;
-      r = lut[clampIdx((r - black) * span * ev)];
-      g = lut[clampIdx((g - black) * span * ev)];
-      b = lut[clampIdx((b - black) * span * ev)];
+      r = lut[clampIdx((r - black) * span)];
+      g = lut[clampIdx((g - black) * span)];
+      b = lut[clampIdx((b - black) * span)];
       if (sat !== 1) {
         const l = luma(r, g, b);
         r = l + (r - l) * sat; g = l + (g - l) * sat; b = l + (b - l) * sat;

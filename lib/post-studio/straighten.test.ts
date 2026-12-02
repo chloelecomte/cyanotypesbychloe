@@ -97,6 +97,33 @@ describe('detectQuad', () => {
     expect(found).not.toBeNull();
     found.forEach((p, i) => { expect(Math.abs(p.x - q[i].x)).toBeLessThan(2.5); expect(Math.abs(p.y - q[i].y)).toBeLessThan(2.5); });
   });
+  const near = (found: Quad | null, tol = 2.5) => {
+    expect(found).not.toBeNull();
+    found!.forEach((p, i) => { expect(Math.abs(p.x - q[i].x)).toBeLessThan(tol); expect(Math.abs(p.y - q[i].y)).toBeLessThan(tol); });
+  };
+  it('finds the paper when something table-coloured covers part of one side', () => {
+    // A white cut-out laid over the bottom edge and hanging off it, the same colour as the board.
+    const img = photo();
+    for (let y = 330; y < 500; y++) for (let x = 170; x < 300; x++) img.data.set([120, 122, 126], (y * img.width + x) * 4);
+    near(detectQuad(img));
+  });
+  it('finds the paper when its picture runs into the table colour at the edge', () => {
+    // Table-coloured shapes in the picture that touch the paper's edge, so the table seems to flow into it.
+    const img = photo();
+    for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) {
+      const p = { x: x + 0.5, y: y + 0.5 };
+      if (inside(q, p) && y > 330 && (x > 150 && x < 200 || x > 250 && x < 290)) img.data.set([120, 122, 126], (y * img.width + x) * 4);
+    }
+    near(detectQuad(img));
+  });
+  it('takes the whole paper, not a band of its picture', () => {
+    // Strong straight dark bands across the print, like a calibration sheet.
+    const img = photo();
+    for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) {
+      if (inside(q, { x: x + 0.5, y: y + 0.5 }) && (y > 150 && y < 200 || y > 260 && y < 300)) img.data.set([15, 50, 100], (y * img.width + x) * 4);
+    }
+    near(detectQuad(img));
+  });
   it('finds nothing in a photo that is all print', () => {
     const img = fill(400, 500, [228, 232, 220]);
     for (let y = 150; y < 380; y++) for (let x = 100 + (y % 40); x < 300; x++) img.data.set([20, 55, 110], (y * 400 + x) * 4);
