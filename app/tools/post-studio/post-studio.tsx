@@ -21,7 +21,7 @@ const DEFAULT_DESIGN: Design = {
   collage: { rows: 2, cols: 2, margin: 0.06, gap: 0.025, cellRatio: 'auto', fit: 'fill' },
   carousel: { slides: 3, margin: 0.06, gap: 0.025, layout: 'bridge', count: 6, seed: 1 },
 };
-const DEFAULT_EXPORT: ExportSettings = { scale: 3, type: 'jpeg' };
+const DEFAULT_EXPORT: ExportSettings = { scale: 3, type: 'jpeg', photoOnly: false };
 const EMPTY: Cell = { photoId: null, ...NO_VIEW };
 const STORE = 'post-studio.settings';
 const MAX_SLIDES = 10;

@@ -39,11 +39,38 @@ export function orderQuad(pts: Pt[]): Quad {
 export const turnQuad = (q: Quad): Quad => [q[3], q[0], q[1], q[2]];
 
 /**
- * Finds the paper in a photo, expected small (about 500 px across). It looks for the biggest region
- * that differs from the background along the photo's edges, then fits a straight line to each side.
- * Returns null if nothing paper-shaped stands out.
+ * Finds the paper in a photo, expected small (about 500 px across). Candidates come two ways: the
+ * biggest region that differs from the table around it, and every four-sided shape made from the
+ * photo's long straight edges. Each is scored by how much of its outline really has an edge along
+ * it, so a vase or a hand over part of one side, or paper whose picture looks like the table, still
+ * works. Returns null if nothing paper-shaped stands out.
  */
 export function detectQuad(img: Pixels): Quad | null {
+  const { width: w, height: h } = img, n = w * h;
+  const edges = edgeMap(img);
+  const cands = lineQuads(edges);
+  const region = regionQuad(img);
+  if (region) cands.push(region);
+  let best: Quad | null = null, bestScore = -Infinity;
+  for (const q of cands) {
+    const area = quadArea(q) / n;
+    if (!(area > 0.06 && area < 0.995) || !convex(q)) continue;
+    const s = scoreQuad(edges, q);
+    if (s.min < MIN_SIDE || s.mean < MIN_MEAN) continue;
+    // The length of outline backed by an edge, less a penalty for the length that isn't. So the whole
+    // paper beats a band of its picture (more edge found), and beats a shape that runs on past it onto
+    // the table (edge missing there).
+    const score = s.found - MISSING * s.missing;
+    if (score > bestScore) { bestScore = score; best = q; }
+  }
+  return best;
+}
+
+/** The least share of any one side, and of all four together, that must have an edge along it. */
+const MIN_SIDE = 0.45, MIN_MEAN = 0.7, MISSING = 1.5;
+
+/** The region way of finding the paper: what the table, reachable from the photo's edges, doesn't cover. */
+function regionQuad(img: Pixels): Quad | null {
   const { data, width: w, height: h } = img, n = w * h;
   // The background: the median colour of a thin ring around the edge of the photo.
   const ring = Math.max(2, Math.round(Math.min(w, h) * 0.02));
@@ -101,12 +128,218 @@ export function detectQuad(img: Pixels): Quad | null {
   }
   const hull = convexHull(outline);
   if (hull.length < 4) return null;
-  const rough = orderQuad(reduceTo4(hull));
-  const { quad: fine, support } = refine(rough, outline, Math.max(w, h));
-  // Paper has four straight edges along their whole length; a subject cut out of a photo that's
-  // already cropped (or of a scan) doesn't. And a sliver isn't a print.
-  if (support < 0.75 || !(quadArea(fine) > n * 0.06)) return null;
-  return fine;
+  return refine(orderQuad(reduceTo4(hull)), outline, Math.max(w, h));
+}
+
+type EdgeMap = { mag: Float32Array; dir: Float32Array; edge: Uint8Array; w: number; h: number };
+
+/**
+ * The photo's edges: how strong the change in colour is at each pixel, its direction (the normal,
+ * 0–π), and the thinned-out pixels that sit on an edge. Colour counts as well as brightness, so pale
+ * paper on a pale table of another tint still shows.
+ */
+function edgeMap(img: Pixels): EdgeMap {
+  const { data, width: w, height: h } = img, n = w * h;
+  // Brightness and two colour axes, softened a little so the grain of a table or the paper's
+  // texture doesn't make edges of its own.
+  const ch = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+  for (let i = 0; i < n; i++) {
+    const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+    ch[0][i] = 0.3 * r + 0.59 * g + 0.11 * b; ch[1][i] = 1.3 * (r - g); ch[2][i] = 1.3 * ((r + g) / 2 - b);
+  }
+  const blurred = ch.map(c => boxBlur(boxBlur(c, w, h), w, h));
+  const mag = new Float32Array(n), dir = new Float32Array(n);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    // Di Zenzo's colour gradient: the direction in which the three channels change most together.
+    let xx = 0, yy = 0, xy = 0;
+    for (const c of blurred) {
+      const gx = (c[i - w + 1] + 2 * c[i + 1] + c[i + w + 1] - c[i - w - 1] - 2 * c[i - 1] - c[i + w - 1]) / 4;
+      const gy = (c[i + w - 1] + 2 * c[i + w] + c[i + w + 1] - c[i - w - 1] - 2 * c[i - w] - c[i - w + 1]) / 4;
+      xx += gx * gx; yy += gy * gy; xy += gx * gy;
+    }
+    const a = Math.atan2(2 * xy, xx - yy) / 2;
+    const l = (xx + yy) / 2 + Math.sqrt(((xx - yy) / 2) ** 2 + xy * xy);
+    mag[i] = Math.sqrt(l);
+    dir[i] = a < 0 ? a + Math.PI : a;
+  }
+  // Thin each edge to its crest, and drop the faint ones.
+  const edge = new Uint8Array(n);
+  for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) {
+    const i = y * w + x, m = mag[i];
+    if (m < EDGE_MIN) continue;
+    const dx = Math.round(Math.cos(dir[i])), dy = Math.round(Math.sin(dir[i]));
+    if (m >= mag[i + dy * w + dx] && m >= mag[i - dy * w - dx]) edge[i] = 1;
+  }
+  return { mag, dir, edge, w, h };
+}
+
+/** The faintest step, in brightness levels, still counted as an edge. */
+const EDGE_MIN = 5;
+
+function boxBlur(src: Float32Array, w: number, h: number): Float32Array {
+  const a = new Float32Array(src.length), b = new Float32Array(src.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    a[i] = (src[x > 0 ? i - 1 : i] + src[i] + src[x < w - 1 ? i + 1 : i]) / 3;
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    b[i] = (a[y > 0 ? i - w : i] + a[i] + a[y < h - 1 ? i + w : i]) / 3;
+  }
+  return b;
+}
+
+type Line = { theta: number; rho: number; votes: number };
+
+/**
+ * Four-sided shapes made from the photo's long straight edges: a Hough transform finds the lines,
+ * then every pair of roughly horizontal ones is crossed with every pair of roughly vertical ones.
+ */
+function lineQuads(e: EdgeMap): Quad[] {
+  const { w, h, edge, dir } = e;
+  const T = 180, diag = Math.ceil(Math.hypot(w, h)), R = 2 * diag + 1;
+  const cos = new Float32Array(T), sin = new Float32Array(T);
+  for (let t = 0; t < T; t++) { cos[t] = Math.cos((t * Math.PI) / T); sin[t] = Math.sin((t * Math.PI) / T); }
+  // Each edge pixel votes only for lines running along it (its normal, give or take 2°), which keeps
+  // the texture of a table from adding up to lines that aren't there.
+  const acc = new Float32Array(T * R);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    if (!edge[i]) continue;
+    const t0 = Math.round((dir[i] / Math.PI) * T);
+    for (let k = -2; k <= 2; k++) {
+      const t = (t0 + k + T) % T, r = Math.round(x * cos[t] + y * sin[t]) + diag;
+      acc[t * R + r]++;
+    }
+  }
+  // The strongest lines, each clearly apart from the others.
+  const minVotes = Math.min(w, h) * 0.12, lines: Line[] = [];
+  const order: number[] = [];
+  for (let i = 0; i < acc.length; i++) if (acc[i] >= minVotes) order.push(i);
+  order.sort((a, b) => acc[b] - acc[a]);
+  for (const i of order) {
+    if (lines.length >= 28) break;
+    const t = Math.floor(i / R), rho = (i % R) - diag, theta = (t * Math.PI) / T;
+    const near = lines.some(l => {
+      let dt = Math.abs(l.theta - theta), dr = Math.abs(l.rho - rho);
+      if (dt > Math.PI / 2) { dt = Math.PI - dt; dr = Math.abs(l.rho + rho); } // the same line from the other side
+      return dt < (4 * Math.PI) / 180 && dr < Math.min(w, h) * 0.02;
+    });
+    if (!near) lines.push({ theta, rho, votes: acc[i] });
+  }
+  // The accumulator's steps are coarse, so fit each line exactly to the edge pixels along it.
+  for (const l of lines) Object.assign(l, fitToEdges(e, l));
+  // Roughly horizontal lines have their normal pointing up or down.
+  const across = lines.filter(l => Math.abs(l.theta - Math.PI / 2) < Math.PI / 4);
+  const down = lines.filter(l => Math.abs(l.theta - Math.PI / 2) >= Math.PI / 4);
+  const pairs = (ls: Line[], horizontal: boolean) => {
+    const out: [Line, Line][] = [], span = horizontal ? h : w;
+    for (let a = 0; a < ls.length; a++) for (let b = a + 1; b < ls.length; b++) {
+      let dt = Math.abs(ls[a].theta - ls[b].theta);
+      if (dt > Math.PI / 2) dt = Math.PI - dt;
+      if (dt > (30 * Math.PI) / 180) continue; // sides of a print photographed at a slant still nearly agree
+      // Far enough apart where they cross the middle of the photo.
+      const at = (l: Line) => horizontal
+        ? (l.rho - (w / 2) * Math.cos(l.theta)) / Math.sin(l.theta)
+        : (l.rho - (h / 2) * Math.sin(l.theta)) / Math.cos(l.theta);
+      if (Math.abs(at(ls[a]) - at(ls[b])) > span * 0.15) out.push([ls[a], ls[b]]);
+    }
+    return out;
+  };
+  const toLine = (l: Line) => ({ x: l.rho * Math.cos(l.theta), y: l.rho * Math.sin(l.theta), dx: -Math.sin(l.theta), dy: Math.cos(l.theta) });
+  const quads: Quad[] = [], slack = Math.max(w, h) * 0.01;
+  for (const [h1, h2] of pairs(across, true)) for (const [v1, v2] of pairs(down, false)) {
+    const pts: Pt[] = [];
+    for (const a of [h1, h2]) for (const b of [v1, v2]) {
+      const p = intersect(toLine(a), toLine(b));
+      if (p && p.x > -slack && p.y > -slack && p.x < w + slack && p.y < h + slack) pts.push(p);
+    }
+    if (pts.length === 4) quads.push(orderQuad(pts));
+  }
+  return quads;
+}
+
+/** How closely an edge pixel must face the same way as a line to count as part of it. */
+const FACING = (14 * Math.PI) / 180;
+
+/** A Hough line moved to the least-squares fit of the edge pixels within a couple of pixels of it, facing its way. */
+function fitToEdges(e: EdgeMap, l: Line): Line {
+  const { w, h, edge, dir } = e, c = Math.cos(l.theta), s = Math.sin(l.theta), pts: Pt[] = [];
+  // Walk along the line rather than over the whole photo.
+  const along = Math.abs(s) > Math.abs(c);
+  for (let a = 0; a < (along ? w : h); a++) {
+    const b0 = along ? (l.rho - a * c) / s : (l.rho - a * s) / c;
+    for (let d = -2; d <= 2; d++) {
+      const x = along ? a : Math.round(b0 + d), y = along ? Math.round(b0 + d) : a;
+      if (x < 0 || y < 0 || x >= w || y >= h) continue;
+      const i = y * w + x;
+      if (!edge[i]) continue;
+      let dd = Math.abs(dir[i] - l.theta);
+      if (dd > Math.PI / 2) dd = Math.PI - dd;
+      if (dd < FACING) pts.push({ x, y });
+    }
+  }
+  if (pts.length < 10) return l;
+  const f = fitLine(pts);
+  // Back to normal form: the normal is the fitted direction turned a quarter, kept on l's side.
+  let theta = Math.atan2(f.dx, -f.dy);
+  if (theta < 0) theta += Math.PI;
+  if (theta >= Math.PI) theta -= Math.PI;
+  const rho = f.x * Math.cos(theta) + f.y * Math.sin(theta);
+  let dt = Math.abs(theta - l.theta);
+  if (dt > Math.PI / 2) dt = Math.PI - dt;
+  return dt < (3 * Math.PI) / 180 ? { ...l, theta, rho } : l;
+}
+
+function convex(q: Quad) {
+  let sign = 0;
+  for (let k = 0; k < 4; k++) {
+    const a = q[k], b = q[(k + 1) % 4], c = q[(k + 2) % 4];
+    const z = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (Math.abs(z) < 1e-9) return false;
+    if (sign && Math.sign(z) !== sign) return false;
+    sign = Math.sign(z);
+  }
+  return true;
+}
+
+/**
+ * How much of each side of `q` has an edge running along it (an edge pixel within a couple of pixels,
+ * facing the same way), from 0 to 1. A side that runs on past the paper's corner loses its overhang,
+ * and the stretch nearest each corner counts double, so a corner has to be a real one.
+ */
+function scoreQuad(e: EdgeMap, q: Quad): { min: number; mean: number; found: number; missing: number } {
+  const { w, h, edge, dir } = e, N = 60, reach = 2, tol = FACING;
+  let min = 1, sum = 0, found = 0, missing = 0;
+  for (let k = 0; k < 4; k++) {
+    const a = q[k], b = q[(k + 1) % 4], len = dist(a, b);
+    const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len, nx = -uy, ny = ux;
+    let normal = Math.atan2(ny, nx);
+    if (normal < 0) normal += Math.PI;
+    if (normal >= Math.PI) normal -= Math.PI;
+    let got = 0, of = 0;
+    for (let s = 0; s < N; s++) {
+      const t = 0.02 + (0.96 * s) / (N - 1), weight = t < 0.15 || t > 0.85 ? 2 : 1;
+      const px = a.x + (b.x - a.x) * t, py = a.y + (b.y - a.y) * t;
+      let hit = false;
+      for (let d = -reach; d <= reach && !hit; d++) {
+        const x = Math.round(px + nx * d), y = Math.round(py + ny * d);
+        if (x < 0 || y < 0 || x >= w || y >= h) continue;
+        const i = y * w + x;
+        if (!edge[i]) continue;
+        let dd = Math.abs(dir[i] - normal);
+        if (dd > Math.PI / 2) dd = Math.PI - dd;
+        hit = dd < tol;
+      }
+      of += weight;
+      if (hit) got += weight;
+    }
+    const c = got / of;
+    min = Math.min(min, c); sum += c;
+    found += c * len; missing += (1 - c) * len;
+  }
+  return { min, mean: sum / 4, found, missing };
 }
 
 function otsu(hist: Float64Array, total: number) {
@@ -198,20 +431,14 @@ export function quadArea(q: Quad) {
  * Fits a straight line through the outline points along each side (ignoring the ends, where a
  * bent or torn corner would pull it off) and puts the corners where those lines cross.
  */
-function refine(q: Quad, outline: Pt[], size: number): { quad: Quad; support: number } {
-  const tol = size * 0.012, BINS = 20;
-  let support = 1;
+function refine(q: Quad, outline: Pt[], size: number): Quad {
+  const tol = size * 0.012;
   const lines = q.map((a, k) => {
     const b = q[(k + 1) % 4], len = dist(a, b), ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
-    const hit = new Uint8Array(BINS);
     const near = outline.filter(p => {
       const t = ((p.x - a.x) * ux + (p.y - a.y) * uy) / len;
-      const on = t > 0.12 && t < 0.88 && Math.abs((p.x - a.x) * uy - (p.y - a.y) * ux) < tol;
-      if (on) hit[Math.min(BINS - 1, Math.floor(((t - 0.12) / 0.76) * BINS))] = 1;
-      return on;
+      return t > 0.12 && t < 0.88 && Math.abs((p.x - a.x) * uy - (p.y - a.y) * ux) < tol;
     });
-    // The share of the side that has the outline running along it.
-    support = Math.min(support, hit.reduce((s, v) => s + v, 0) / BINS);
     return near.length >= 8 ? fitLine(near) : null;
   });
   const out = q.map((corner, k) => {
@@ -219,7 +446,7 @@ function refine(q: Quad, outline: Pt[], size: number): { quad: Quad; support: nu
     const x = l1 && l2 && intersect(l1, l2);
     return x && dist(x, corner) < size * 0.05 ? x : corner;
   });
-  return { quad: out as Quad, support };
+  return out as Quad;
 }
 
 /** A total-least-squares line: a point on it and its direction. */

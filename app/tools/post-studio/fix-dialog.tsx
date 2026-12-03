@@ -11,7 +11,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { DEFAULT_FIX, fixRatio, pixelsOf, renderFix, straightened, toCanvas, type Fix, type Original } from '@/lib/post-studio/fix';
 import type { Photo } from '@/lib/post-studio/render';
 import { detectQuad, measureRatio, snapEdges, nearestPaper, PAPER_RATIOS, turnQuad, wholeImage, type Pixels, type Pt, type Quad, type RatioId } from '@/lib/post-studio/straighten';
-import { applyEdit, autoEdit, NO_EDIT, whiteAt, type Edit } from '@/lib/post-studio/tone';
+import { applyEdit, autoEdit, balanceFor, EXPOSURE_RANGE, NO_EDIT, whiteAt, type Edit } from '@/lib/post-studio/tone';
 import { cn } from '@/lib/utils';
 import { BusyButton, SliderRow, SubHeading, Tip, useBusy } from '../negative-studio/controls';
 
@@ -299,7 +299,7 @@ function ColourStep({ base, edit, setEdit }: { base: Pixels | null; edit: Edit; 
     if (!picking || !base) return;
     const r = e.currentTarget.getBoundingClientRect();
     const x = Math.round(((e.clientX - r.left) / r.width) * base.width), y = Math.round(((e.clientY - r.top) / r.height) * base.height);
-    setEdit({ white: whiteAt(base, edit, x, y) });
+    setEdit(balanceFor(whiteAt(base, edit, x, y)));
     setPicking(false);
   }
   function auto() {
@@ -336,17 +336,18 @@ function ColourStep({ base, edit, setEdit }: { base: Pixels | null; edit: Edit; 
           >Hold: before</Button>
         </div>
         <Tip className="mt-2">
-          Auto evens out the light, makes the bare paper white and sets the deepest blue. If the paper still looks tinted,
-          use <b>Pick the paper</b> and click a spot of unexposed paper. Double-click a slider to reset it.
+          Auto evens out the light, makes the bare paper white and sets the deepest blue; the sliders show what it changed,
+          and all at 0 is the photo as it was. If the paper still looks tinted, use <b>Pick the paper</b> and click a spot of
+          unexposed paper (it sets Exposure, Warmth and Tint). Double-click a slider to put it back to 0.
         </Tip>
 
         <SubHeading>Light</SubHeading>
         <SliderRow
-          label="Even out the light" value={edit.flatten} min={0} max={1} step={0.01} def={edit.light ? 1 : 0}
+          label="Even out the light" value={edit.flatten} min={0} max={1} step={0.01} def={0}
           format={v => (edit.light ? `${Math.round(v * 100)}%` : 'n/a')} onChange={v => setEdit({ flatten: v })}
           hint={edit.light ? 'Brightens the parts of the paper that were in shade when you took the photo.' : 'Auto found too little bare paper to measure the light by.'}
         />
-        <SliderRow label="Exposure" value={edit.exposure} min={-1.5} max={1.5} step={0.01} def={0} format={v => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV`} onChange={v => setEdit({ exposure: v })} />
+        <SliderRow label="Exposure" value={edit.exposure} min={-EXPOSURE_RANGE} max={EXPOSURE_RANGE} step={0.01} def={0} format={v => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV`} onChange={v => setEdit({ exposure: v })} />
         <SliderRow label="Contrast" value={edit.contrast} min={-1} max={1} step={0.01} def={0} format={signed} onChange={v => setEdit({ contrast: v })} />
         <SliderRow label="Highlights" value={edit.highlights} min={-1} max={1} step={0.01} def={0} format={signed} onChange={v => setEdit({ highlights: v })} />
         <SliderRow label="Shadows" value={edit.shadows} min={-1} max={1} step={0.01} def={0} format={signed} onChange={v => setEdit({ shadows: v })} />
