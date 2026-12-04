@@ -164,7 +164,11 @@ function ShapeStep({ orig, view, fix, set }: {
     const ctx = c.getContext('2d')!, p = q[drag], span = 150 / (scale * 4);
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height);
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(orig.src, p.x - span / 2, p.y - span / 2, span, span, 0, 0, c.width, c.height);
+    // Clip the close-up to the photo: Safari draws nothing at all when the source square runs past
+    // the photo's edge (as it does for a corner right at the edge), which left the loupe black.
+    const k = c.width / span, sx = p.x - span / 2, sy = p.y - span / 2;
+    const x0 = Math.max(0, sx), y0 = Math.max(0, sy), x1 = Math.min(orig.w, sx + span), y1 = Math.min(orig.h, sy + span);
+    if (x1 > x0 && y1 > y0) ctx.drawImage(orig.src, x0, y0, x1 - x0, y1 - y0, (x0 - sx) * k, (y0 - sy) * k, (x1 - x0) * k, (y1 - y0) * k);
     ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(c.width / 2, 0); ctx.lineTo(c.width / 2, c.height); ctx.moveTo(0, c.height / 2); ctx.lineTo(c.width, c.height / 2); ctx.stroke();
   });
