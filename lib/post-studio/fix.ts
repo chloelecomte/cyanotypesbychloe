@@ -1,5 +1,6 @@
 // Straighten & edit: the settings kept with a photo, and turning them into the finished image.
 import { applyEdit, NO_EDIT, type Edit } from './tone';
+import { cropRatio, FULL_CROP, type Crop, type CropAspect } from './crop';
 import { measureRatio, outputRatio, outputSize, warp, wholeImage, type Pixels, type Quad, type RatioId } from './straighten';
 
 export type Fix = {
@@ -9,9 +10,13 @@ export type Fix = {
   /** The share cut off each edge, 0–0.05. */
   trim: number;
   edit: Edit;
+  /** The part of the straightened photo kept; null keeps it all. */
+  crop?: Crop | null;
+  /** The shape the crop is held to. */
+  cropAspect?: CropAspect;
 };
 
-export const DEFAULT_FIX: Fix = { quad: null, ratio: 'auto', trim: 0.006, edit: NO_EDIT };
+export const DEFAULT_FIX: Fix = { quad: null, ratio: 'auto', trim: 0.006, edit: NO_EDIT, crop: null, cropAspect: 'free' };
 
 /** The image as it was before any straightening or editing, kept so a fix can be changed or undone. */
 export type Original = { src: CanvasImageSource; w: number; h: number; thumb: string };
@@ -34,21 +39,29 @@ export function toCanvas(px: Pixels, into?: HTMLCanvasElement): HTMLCanvasElemen
   return c;
 }
 
-/** The width : height the fix will produce for a photo w × h. */
+/** The width : height of the straightened photo w × h, before any crop. */
 export function fixRatio(fix: Fix, w: number, h: number) {
   const q = fix.quad ?? wholeImage(w, h);
   return outputRatio(fix.ratio, fix.quad ? measureRatio(q, w, h) : w / h);
 }
 
+/** The width : height the fix will produce for a photo w × h, crop and all. */
+export const finalRatio = (fix: Fix, w: number, h: number) => cropRatio(fix.crop ?? FULL_CROP, fixRatio(fix, w, h));
+
+/** The size in pixels the finished photo will be, up to `max`. */
+export function finalSize(fix: Fix, w: number, h: number, max: number) {
+  return outputSize(fix.quad ?? wholeImage(w, h), fixRatio(fix, w, h), fix.trim, max, fix.crop ?? FULL_CROP);
+}
+
 /**
- * The straightened paper from `px` (an image `scale` times the original's size), before colour
- * edits, no bigger than `max` on its longest side.
+ * The straightened paper from `px` (an image `scale` times the original's size), cropped unless
+ * `crop` is false, before colour edits, no bigger than `max` on its longest side.
  */
-export function straightened(px: Pixels, fix: Fix, origW: number, origH: number, max: number): Pixels {
-  const s = px.width / origW;
+export function straightened(px: Pixels, fix: Fix, origW: number, origH: number, max: number, crop = true): Pixels {
+  const s = px.width / origW, c = (crop && fix.crop) || FULL_CROP;
   const q = (fix.quad ?? wholeImage(origW, origH)).map(p => ({ x: p.x * s, y: p.y * s })) as Quad;
-  const size = outputSize(q, fixRatio(fix, origW, origH), fix.trim, max);
-  return warp(px, q, size.w, size.h, fix.trim);
+  const size = outputSize(q, fixRatio(fix, origW, origH), fix.trim, max, c);
+  return warp(px, q, size.w, size.h, fix.trim, c);
 }
 
 /** The finished photo at full size (up to `max`). */

@@ -284,7 +284,7 @@ function PhotoTray({ s }: { s: PostState }) {
       <Button variant="outline" size="sm" className="mt-2 w-full" disabled={!current} onClick={() => current && s.setFixing(current.id)}>
         <Frame />{current ? <span className="truncate">Straighten &amp; edit {current.name}</span> : 'Straighten & edit (select a photo)'}
       </Button>
-      <Tip className="mt-1.5">For a phone photo of a print: squares it up, crops it to the paper and corrects the colour.</Tip>
+      <Tip className="mt-1.5">For a phone photo of a print: squares it up, crops it and corrects the colour. Works for scans too, to crop or adjust the colour.</Tip>
     </>}
   </>;
 }

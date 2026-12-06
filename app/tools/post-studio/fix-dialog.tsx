@@ -1,14 +1,15 @@
 'use client';
 
-// Straighten & edit: square up a phone photo of a print, then correct its colour, before it goes into a post.
+// Straighten & edit: square up a phone photo of a print, crop it, then correct its colour, before it goes into a post.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, Maximize, Pipette, RotateCcw, RotateCw, ScanSearch, Undo2, Wand2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, FlipHorizontal2, Maximize, Pipette, RotateCcw, RotateCw, ScanSearch, Undo2, Wand2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { DEFAULT_FIX, fixRatio, pixelsOf, renderFix, straightened, toCanvas, type Fix, type Original } from '@/lib/post-studio/fix';
+import { aspectValue, CROP_SHAPES, cropRatio, dragCrop, fitAspect, flipAspect, FULL_CROP, tidyCrop, turnCrop, type Crop, type CropAspect, type Handle } from '@/lib/post-studio/crop';
+import { DEFAULT_FIX, finalSize, fixRatio, pixelsOf, renderFix, straightened, toCanvas, type Fix, type Original } from '@/lib/post-studio/fix';
 import type { Photo } from '@/lib/post-studio/render';
 import { detectQuad, measureRatio, snapEdges, nearestPaper, PAPER_RATIOS, turnQuad, wholeImage, type Pixels, type Pt, type Quad, type RatioId } from '@/lib/post-studio/straighten';
 import { applyEdit, autoEdit, balanceFor, EXPOSURE_RANGE, NO_EDIT, whiteAt, type Edit } from '@/lib/post-studio/tone';
@@ -41,14 +42,16 @@ function Editor({ photo, onClose, onApply, onRevert }: { photo: Photo; onClose: 
   const [fix, setFix] = useState<Fix>(() => photo.fix ?? {
     ...DEFAULT_FIX, quad: found, trim: found ? DEFAULT_FIX.trim : 0, ratio: found ? lastPaper() : 'auto',
   });
-  const [step, setStep] = useState<'shape' | 'colour'>('shape');
+  const [step, setStep] = useState<'shape' | 'crop' | 'colour'>('shape');
   const [busy, run] = useBusy();
   const set = (patch: Partial<Fix>) => setFix(f => ({ ...f, ...patch }));
   const setEdit = (patch: Partial<Edit>) => setFix(f => ({ ...f, edit: { ...f.edit, ...patch } }));
 
   // The first visit to the colour step starts from the automatic edit (unless the photo was edited before).
   const autoDone = useRef(!!photo.fix);
-  const base = useMemo(() => (step === 'colour' ? straightened(view, fix, orig.w, orig.h, 1400) : null), [step, view, fix.quad, fix.ratio, fix.trim, orig]); // eslint-disable-line react-hooks/exhaustive-deps
+  const base = useMemo(() => (step === 'colour' ? straightened(view, fix, orig.w, orig.h, 1400) : null), [step, view, fix.quad, fix.ratio, fix.trim, fix.crop, orig]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The whole straightened photo, to crop.
+  const flat = useMemo(() => (step === 'crop' ? straightened(view, fix, orig.w, orig.h, 1400, false) : null), [step, view, fix.quad, fix.ratio, fix.trim, orig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!base || autoDone.current) return;
     autoDone.current = true;
@@ -72,17 +75,18 @@ function Editor({ photo, onClose, onApply, onRevert }: { photo: Photo; onClose: 
     <DialogHeader className="flex-row items-center gap-3 border-b px-4 py-3 pr-12 text-left">
       <div className="min-w-0">
         <DialogTitle className="truncate text-base">Straighten &amp; edit · {photo.name}</DialogTitle>
-        <DialogDescription className="sr-only">Square up a photo of a print and correct its colours.</DialogDescription>
+        <DialogDescription className="sr-only">Square up a photo of a print, crop it and correct its colours.</DialogDescription>
       </div>
       <ToggleGroup type="single" variant="outline" size="sm" className="ml-auto" value={step} onValueChange={v => v && setStep(v as typeof step)} aria-label="Step">
         <ToggleGroupItem value="shape" className={cn('px-3', onItem)}>1 · Straighten</ToggleGroupItem>
-        <ToggleGroupItem value="colour" className={cn('px-3', onItem)}>2 · Colour</ToggleGroupItem>
+        <ToggleGroupItem value="crop" className={cn('px-3', onItem)}>2 · Crop</ToggleGroupItem>
+        <ToggleGroupItem value="colour" className={cn('px-3', onItem)}>3 · Colour</ToggleGroupItem>
       </ToggleGroup>
     </DialogHeader>
 
-    {step === 'shape'
-      ? <ShapeStep orig={orig} view={view} fix={fix} set={set} />
-      : <ColourStep base={base} edit={fix.edit} setEdit={setEdit} />}
+    {step === 'shape' && <ShapeStep orig={orig} view={view} fix={fix} set={set} />}
+    {step === 'crop' && <CropStep orig={orig} flat={flat} fix={fix} set={set} />}
+    {step === 'colour' && <ColourStep base={base} edit={fix.edit} setEdit={setEdit} />}
 
     <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3">
       {photo.original && (
@@ -92,9 +96,10 @@ function Editor({ photo, onClose, onApply, onRevert }: { photo: Photo; onClose: 
       )}
       <div className="ml-auto flex gap-2">
         <Button variant="outline" onClick={onClose}>Cancel</Button>
-        {step === 'shape'
-          ? <Button onClick={() => setStep('colour')}>Next: colour<ArrowRight /></Button>
-          : <Button variant="outline" onClick={() => setStep('shape')}><ArrowLeft />Straighten</Button>}
+        {step === 'crop' && <Button variant="outline" onClick={() => setStep('shape')}><ArrowLeft />Straighten</Button>}
+        {step === 'colour' && <Button variant="outline" onClick={() => setStep('crop')}><ArrowLeft />Crop</Button>}
+        {step === 'shape' && <Button onClick={() => setStep('crop')}>Next: crop<ArrowRight /></Button>}
+        {step === 'crop' && <Button onClick={() => setStep('colour')}>Next: colour<ArrowRight /></Button>}
         {step === 'colour' && <BusyButton busy={busy} icon={<Check />} onClick={apply}>Use this</BusyButton>}
       </div>
     </div>
@@ -151,7 +156,7 @@ function ShapeStep({ orig, view, fix, set }: {
   useEffect(() => {
     if (!preview.current || !size) return;
     const id = requestAnimationFrame(() => {
-      const out = straightened(view, fix, orig.w, orig.h, Math.min(drag != null ? 500 : 1400, size));
+      const out = straightened(view, fix, orig.w, orig.h, Math.min(drag != null ? 500 : 1400, size), false);
       if (preview.current) toCanvas(out, preview.current);
     });
     return () => cancelAnimationFrame(id);
@@ -244,7 +249,7 @@ function ShapeStep({ orig, view, fix, set }: {
       </div>
 
       <div ref={previewArea} className="relative grid min-h-[35vh] place-items-center overflow-hidden border-t bg-muted/60 md:border-t-0 md:border-l">
-        <span className="pointer-events-none absolute top-2 left-2 z-10 rounded bg-black/60 px-2 py-0.5 text-xs text-white">Straightened &amp; cropped</span>
+        <span className="pointer-events-none absolute top-2 left-2 z-10 rounded bg-black/60 px-2 py-0.5 text-xs text-white">Straightened</span>
         {shown.w > 0 && <canvas ref={preview} className="shadow-md" style={{ width: shown.w, height: shown.h }} />}
       </div>
 
@@ -275,13 +280,136 @@ function ShapeStep({ orig, view, fix, set }: {
         />
 
         <div className="mt-2 grid gap-1">
-          <Button variant="outline" size="sm" onClick={() => fix.quad && set({ quad: turnQuad(fix.quad) })} disabled={!fix.quad}>
+          <Button variant="outline" size="sm" onClick={() => fix.quad && set({ quad: turnQuad(fix.quad), crop: fix.crop && turnCrop(fix.crop), cropAspect: flipAspect(fix.cropAspect ?? 'free') })} disabled={!fix.quad}>
             <RotateCw />Turn a quarter turn
           </Button>
           <Button variant="outline" size="sm" onClick={findAgain}><ScanSearch />Find the corners</Button>
           {fix.quad && <Button variant="ghost" size="sm" onClick={() => set({ quad: null, trim: 0, ratio: 'auto' })}><Maximize />Use the whole photo (a scan)</Button>}
         </div>
-        <Tip className="mt-3">Check the result in the middle: there should be no table along its edges. Then go on to the colour.</Tip>
+        <Tip className="mt-3">Check the result in the middle: there should be no table along its edges. Then go on to crop it, if you like.</Tip>
+      </aside>
+    </div>
+  );
+}
+
+const HANDLES: { h: Handle; x: number; y: number; cursor: string; name: string }[] = [
+  { h: 'nw', x: 0, y: 0, cursor: 'nwse-resize', name: 'top-left corner' },
+  { h: 'n', x: 0.5, y: 0, cursor: 'ns-resize', name: 'top edge' },
+  { h: 'ne', x: 1, y: 0, cursor: 'nesw-resize', name: 'top-right corner' },
+  { h: 'e', x: 1, y: 0.5, cursor: 'ew-resize', name: 'right edge' },
+  { h: 'se', x: 1, y: 1, cursor: 'nwse-resize', name: 'bottom-right corner' },
+  { h: 's', x: 0.5, y: 1, cursor: 'ns-resize', name: 'bottom edge' },
+  { h: 'sw', x: 0, y: 1, cursor: 'nesw-resize', name: 'bottom-left corner' },
+  { h: 'w', x: 0, y: 0.5, cursor: 'ew-resize', name: 'left edge' },
+];
+
+function CropStep({ orig, flat, fix, set }: { orig: Original; flat: Pixels | null; fix: Fix; set: (p: Partial<Fix>) => void }) {
+  const area = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null);
+  const R = fixRatio(fix, orig.w, orig.h), pad = 20;
+  const fit = useFit(area, R, 1, pad);
+  const W = fit.w, H = fit.h;
+  const crop = fix.crop ?? FULL_CROP, shape = fix.cropAspect ?? 'free', aspect = aspectValue(shape, R);
+  const setCrop = (c: Crop) => set({ crop: tidyCrop(c) });
+  const drag = useRef<{ h: Handle; x: number; y: number; start: Crop } | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  useEffect(() => {
+    if (flat && canvas.current) toCanvas(flat, canvas.current);
+  }, [flat, W]);
+
+  // A crop held to a shape stays that shape, even if the straightening changed underneath it.
+  useEffect(() => {
+    if (aspect != null && Math.abs(Math.log(cropRatio(crop, R) / aspect)) > 0.005) setCrop(fitAspect(crop, R, aspect));
+  }, [aspect, R]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function chooseShape(a: CropAspect) {
+    set({ cropAspect: a, crop: tidyCrop(fitAspect(crop, R, aspectValue(a, R))) });
+  }
+  function down(e: React.PointerEvent, h: Handle) {
+    e.preventDefault(); e.stopPropagation();
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    drag.current = { h, x: e.clientX, y: e.clientY, start: crop };
+    setDragging(true);
+  }
+  function move(e: React.PointerEvent) {
+    const d = drag.current;
+    if (!d || !W || !H) return;
+    setCrop(dragCrop(d.start, d.h, (e.clientX - d.x) / W, (e.clientY - d.y) / H, R, aspect));
+  }
+  function up() { drag.current = null; setDragging(false); }
+  function nudge(e: React.KeyboardEvent, h: Handle) {
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!d || !W || !H) return;
+    e.preventDefault();
+    const px = e.shiftKey ? 10 : 1;
+    setCrop(dragCrop(crop, h, (d[0] * px) / W, (d[1] * px) / H, R, aspect));
+  }
+
+  const x = pad + crop.x * W, y = pad + crop.y * H, w = crop.w * W, h = crop.h * H;
+  const size = finalSize(fix, orig.w, orig.h, 4096);
+  const landscape = aspect != null && aspect > 1 && shape !== 'original';
+  const shapes = CROP_SHAPES.map(a => (landscape ? flipAspect(a) : a));
+
+  return (
+    <div className="grid min-h-0 flex-1 md:grid-cols-[1fr_290px]">
+      <div ref={area} className="relative grid min-h-[45vh] place-items-center overflow-hidden bg-muted/60">
+        <span className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-black/60 px-2 py-0.5 text-xs text-white">Drag the edges and corners · drag inside to move</span>
+        {flat && W > 0 && (
+          <div className="relative" style={{ width: W + 2 * pad, height: H + 2 * pad }}>
+            <canvas ref={canvas} className="absolute shadow-md" style={{ left: pad, top: pad, width: W, height: H }} />
+            <svg
+              className="absolute inset-0 touch-none select-none" width={W + 2 * pad} height={H + 2 * pad}
+              onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+            >
+              <path d={`M${pad},${pad}h${W}v${H}h${-W}Z M${x},${y}v${h}h${w}v${-h}Z`} fillRule="evenodd" fill="rgb(0 0 0 / 0.55)" />
+              {dragging && [1, 2].map(k => (
+                <g key={k} stroke="rgb(255 255 255 / 0.6)" strokeWidth={1}>
+                  <line x1={x + (w * k) / 3} y1={y} x2={x + (w * k) / 3} y2={y + h} />
+                  <line x1={x} y1={y + (h * k) / 3} x2={x + w} y2={y + (h * k) / 3} />
+                </g>
+              ))}
+              <rect
+                x={x} y={y} width={w} height={h} fill="transparent" stroke="#22d3ee" strokeWidth={1.5}
+                className="cursor-move outline-none focus-visible:stroke-white" tabIndex={0} role="group"
+                aria-label="Crop (arrow keys move it)" onPointerDown={e => down(e, 'move')} onKeyDown={e => nudge(e, 'move')}
+              />
+              {HANDLES.map(k => {
+                const cx = x + k.x * w, cy = y + k.y * h, corner = k.h.length === 2;
+                const hw = corner ? 7 : k.x === 0.5 ? 14 : 4, hh = corner ? 7 : k.y === 0.5 ? 14 : 4;
+                return (
+                  <g key={k.h} style={{ cursor: k.cursor }} onPointerDown={e => down(e, k.h)} onKeyDown={e => nudge(e, k.h)}
+                    tabIndex={0} role="slider" aria-label={`Crop ${k.name} (arrow keys to nudge)`} className="outline-none [&:focus-visible>rect:last-child]:fill-white">
+                    {/* A bigger, invisible target, so the handles are easy to catch. */}
+                    <rect x={cx - 14} y={cy - 14} width={28} height={28} fill="transparent" />
+                    <rect x={cx - hw} y={cy - hh} width={2 * hw} height={2 * hh} rx={2} className="fill-cyan-300 stroke-black/40" strokeWidth={1} />
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+        )}
+      </div>
+
+      <aside className="overflow-y-auto border-t p-4 md:border-t-0 md:border-l">
+        <Tip>Drag the edges and corners to choose the part to keep, and drag inside to move it. Pick a shape to hold the crop to it.</Tip>
+
+        <SubHeading>Shape</SubHeading>
+        <ToggleGroup type="single" variant="outline" size="sm" className="grid w-full grid-cols-4 gap-1 *:rounded-md! *:border-l!" value={shape} onValueChange={v => v && chooseShape(v as CropAspect)} aria-label="Crop shape">
+          <ToggleGroupItem value="free" className={cn('col-span-2', onItem)}>Free</ToggleGroupItem>
+          <ToggleGroupItem value="original" className={cn('col-span-2', onItem)}>Original</ToggleGroupItem>
+          {shapes.map(a => <ToggleGroupItem key={a} value={a} className={onItem}>{a}</ToggleGroupItem>)}
+        </ToggleGroup>
+        <Button variant="outline" size="sm" className="mt-1.5 w-full" disabled={aspect == null || shape === 'original' || aspect === 1} onClick={() => chooseShape(flipAspect(shape))}>
+          <FlipHorizontal2 />{landscape ? 'Make it portrait' : 'Make it landscape'}
+        </Button>
+
+        <div className="mt-3 grid gap-1">
+          <Button variant="ghost" size="sm" disabled={!fix.crop} onClick={() => set({ crop: null, cropAspect: 'free' })}><Maximize />Keep the whole photo</Button>
+        </div>
+        <Tip className="mt-3">
+          The finished photo will be {size.w} × {size.h} px{fix.crop && <> ({Math.round(crop.w * crop.h * 100)}% of it)</>}.
+          Cropping here changes the photo itself; to choose what shows in a collage cell or carousel frame, use its own crop instead.
+        </Tip>
       </aside>
     </div>
   );
