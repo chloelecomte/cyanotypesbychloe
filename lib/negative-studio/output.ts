@@ -109,7 +109,8 @@ export function buildNegative(photo: Photo, p: PrintSettings, bw: Settings['bw']
 /** The contact sheet's layout for this photo, in inches. */
 export function photoSheet(p: PrintSettings, photo: Photo | null) {
   const cp = photo ? cropPx(photo.src, photo.rot, photo.crop) : { w: 4, h: 5 };
-  return copiesLayout(p.sheet, cp.w / cp.h, p.border);
+  // A frame only shows on a clear background: on a black one the whole sheet is already white paper.
+  return copiesLayout({ ...p.sheet, frame: p.borderType === 'clear' ? p.sheet.frame : 0 }, cp.w / cp.h, p.border);
 }
 
 /** A sheet of copies of the negative, each with its label underneath, on the paper size. */
@@ -126,8 +127,14 @@ function buildSheet(photo: Photo, p: PrintSettings, bw: Settings['bw'], bg: Back
   ctx.fillStyle = black ? '#fff' : '#000'; ctx.font = `${px(LABEL_TEXT)}px Helvetica,Arial,sans-serif`;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   L.cells.forEach((c, i) => {
+    if (L.frame) {
+      const x = px(c.x - L.frame), y = px(c.y - L.frame);
+      ctx.save(); ctx.fillStyle = '#000';
+      ctx.fillRect(x, y, px(c.x + L.photo.w + L.frame) - x, px(c.y + L.photo.h + L.frame) - y);
+      ctx.restore();
+    }
     ctx.drawImage(tile, px(c.x), px(c.y));
-    if (labels[i]) ctx.fillText(labels[i], px(c.x + L.photo.w / 2), px(c.y + L.photo.h + L.labelH / 2), px(L.photo.w));
+    if (labels[i]) ctx.fillText(labels[i], px(c.x + L.photo.w / 2), px(c.y + L.photo.h + L.frame + L.labelH / 2), px(L.photo.w + 2 * L.frame));
   });
   return p.mirror ? mirrored(out) : out;
 }
