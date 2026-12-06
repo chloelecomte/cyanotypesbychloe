@@ -1,6 +1,7 @@
 // Squaring up a phone photo of a print: finding the paper's corners, working out the print's true
 // shape, and a perspective warp that turns the tilted paper back into a flat rectangle.
 // Everything works on plain pixel arrays, so it runs (and is tested) without a canvas.
+import { FULL_CROP, type Crop } from './crop';
 
 export type Pt = { x: number; y: number };
 /** The paper's corners, clockwise on screen: top-left, top-right, bottom-right, bottom-left. */
@@ -503,13 +504,16 @@ export function nearestPaper(measured: number): (typeof PAPER_RATIOS)[number][] 
   return PAPER_RATIOS.filter(p => p.id !== 'auto' && err(p) < 0.025).sort((a, b) => err(a) - err(b));
 }
 
-/** Output size in pixels: about as sharp as the paper is in the photo, at the given shape, no bigger than `max`. */
-export function outputSize(q: Quad, ratio: number, trim: number, max: number) {
+/**
+ * Output size in pixels: about as sharp as the paper is in the photo, at the given shape (of the whole
+ * straightened paper), keeping just the `crop` of it, no bigger than `max`.
+ */
+export function outputSize(q: Quad, ratio: number, trim: number, max: number, crop: Crop = FULL_CROP) {
   const across = Math.max(dist(q[0], q[1]), dist(q[3], q[2])), down = Math.max(dist(q[0], q[3]), dist(q[1], q[2]));
-  const long = Math.min(max, Math.max(across, down) * (1 - 2 * trim));
-  return ratio >= 1
-    ? { w: Math.round(long), h: Math.max(1, Math.round(long / ratio)) }
-    : { w: Math.max(1, Math.round(long * ratio)), h: Math.round(long) };
+  const long = Math.max(across, down) * (1 - 2 * trim);
+  const w = (ratio >= 1 ? long : long * ratio) * crop.w, h = (ratio >= 1 ? long / ratio : long) * crop.h;
+  const s = Math.min(1, max / Math.max(w, h));
+  return { w: Math.max(1, Math.round(w * s)), h: Math.max(1, Math.round(h * s)) };
 }
 
 /** The 3×3 projective map (row-major) taking the unit square's corners (0,0),(1,0),(1,1),(0,1) to the quad. */
@@ -532,15 +536,15 @@ export function squareToQuad(q: Quad): number[] {
 
 /**
  * Warps the paper inside `q` (in `src` pixels) to a flat outW × outH image, cutting `trim` (a share of
- * each side) off every edge. Sampling is bilinear.
+ * each side) off every edge and then keeping just the `crop` of what's left. Sampling is bilinear.
  */
-export function warp(src: Pixels, q: Quad, outW: number, outH: number, trim = 0): Pixels {
+export function warp(src: Pixels, q: Quad, outW: number, outH: number, trim = 0, crop: Crop = FULL_CROP): Pixels {
   const m = squareToQuad(q), out = new Uint8ClampedArray(outW * outH * 4);
   const { data, width: sw, height: shh } = src, span = 1 - 2 * trim;
   for (let y = 0; y < outH; y++) {
-    const v = trim + span * (y + 0.5) / outH;
+    const v = trim + span * (crop.y + crop.h * (y + 0.5) / outH);
     for (let x = 0; x < outW; x++) {
-      const u = trim + span * (x + 0.5) / outW;
+      const u = trim + span * (crop.x + crop.w * (x + 0.5) / outW);
       const z = m[6] * u + m[7] * v + 1;
       const fx = (m[0] * u + m[1] * v + m[2]) / z - 0.5, fy = (m[3] * u + m[4] * v + m[5]) / z - 0.5;
       const x0 = Math.max(0, Math.min(sw - 1, Math.floor(fx))), y0 = Math.max(0, Math.min(shh - 1, Math.floor(fy)));
