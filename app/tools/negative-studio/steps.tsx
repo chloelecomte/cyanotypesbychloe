@@ -348,7 +348,7 @@ function CheckRow({ id, checked, onChange, disabled, className, children }: {
 
 function PrintStep() {
   const s = useStudio(), { settings: { print: p, bw, background }, active, luts, curve } = s;
-  const ids = { width: useId(), dpi: useId(), border: useId(), type: useId(), mirror: useId(), tablet: useId(), corr: useId() };
+  const ids = { width: useId(), dpi: useId(), border: useId(), type: useId(), frame: useId(), mirror: useId(), tablet: useId(), corr: useId() };
   const [saving, runSave] = useBusy(), [printing, runPrint] = useBusy();
   const sheet = p.layout === 'sheet', layout = sheet ? photoSheet(p, active) : null;
   const { wIn, hIn, Wpx, Hpx } = printDims(p, active), tw = wIn + 2 * p.border, th = hIn + 2 * p.border + (p.tablet ? 0.55 : 0);
@@ -398,6 +398,15 @@ function PrintStep() {
             </SelectContent>
           </Select>
         </Field>
+        {sheet && p.borderType === 'clear' && (
+          <Field label="White border around each photo (in)" htmlFor={ids.frame} className="col-span-2" help={<>
+            <h4>White border around each photo</h4>
+            <p>Prints a white frame around every copy while the rest of the sheet stays blue, so you only spend black ink right around the photos.</p>
+            <p>Set it to 0 for no frame. Space between photos and the margin are measured outside the frame.</p>
+          </>}>
+            <NumberField id={ids.frame} min={0} max={2} step={0.0625} value={p.sheet.frame} onChange={frame => s.setPrint({ sheet: { ...p.sheet, frame } })} />
+          </Field>
+        )}
       </div>
       {layout ? <SheetSummary layout={layout} labels={printedLabels(p.sheet)} black={p.borderType === 'black'} /> : (
         <Tip className="mt-2.5">
@@ -517,8 +526,9 @@ function SheetSummary({ layout: L, labels, black }: { layout: SheetLayout; label
         className="shrink-0 rounded-sm border" style={{ background: black ? '#fff' : '#3a5f9e' }}
       >
         {L.cells.map((c, i) => <g key={i}>
+          {L.frame > 0 && <rect x={c.x - L.frame} y={c.y - L.frame} width={w + 2 * L.frame} height={h + 2 * L.frame} fill="#fff" />}
           <rect x={c.x} y={c.y} width={w} height={h} fill="#7d9bc9" />
-          {names[i] && <text x={c.x + w / 2} y={c.y + h + L.labelH * 0.68} fontSize={L.labelH * 0.7} textAnchor="middle" fill={black ? '#3a5f9e' : '#fff'}>{names[i]}</text>}
+          {names[i] && <text x={c.x + w / 2} y={c.y + h + L.frame + L.labelH * 0.68} fontSize={L.labelH * 0.7} textAnchor="middle" fill={black ? '#3a5f9e' : '#fff'}>{names[i]}</text>}
         </g>)}
       </svg>
       <Tip className="m-0">

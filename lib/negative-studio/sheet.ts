@@ -22,6 +22,11 @@ export type ContactSheet = {
   photoW: number;
   /** Space between photos, in inches. */
   gap: number;
+  /**
+   * Black ink around each photo, in inches, so each prints with its own white border while the rest
+   * of the film stays clear. Only used on a clear background (a black one is already all white).
+   */
+  frame: number;
   /** Whether to print `labels` under the photos (the text is kept either way). */
   showLabels: boolean;
   /** One label per photo, comma-separated, printed under it ("15, 30, 60, 90 min"). */
@@ -30,7 +35,7 @@ export type ContactSheet = {
 
 export const DEFAULT_SHEET: ContactSheet = {
   paper: 'letter', paperW: 8.5, paperH: 11, landscape: false,
-  fit: 'grid', cols: 2, rows: 3, photoW: 2.5, gap: 0.25, showLabels: false, labels: '',
+  fit: 'grid', cols: 2, rows: 3, photoW: 2.5, gap: 0.25, frame: 0, showLabels: false, labels: '',
 };
 
 export const MAX_SHEET_PHOTOS = 200;
@@ -67,7 +72,9 @@ export type SheetLayout = {
   /** Each photo's size, in inches (labels go below, in `labelH`). */
   photo: { w: number; h: number };
   labelH: number;
-  /** Top-left corner of each photo, row by row, in inches. */
+  /** The black frame around each photo, in inches (0 for none). */
+  frame: number;
+  /** Top-left corner of each photo (inside its frame), row by row, in inches. */
   cells: { x: number; y: number }[];
   /** Why nothing fits, if it doesn't. */
   error: string | null;
@@ -79,27 +86,29 @@ export type SheetLayout = {
  */
 export function sheetLayout(s: ContactSheet, ratio: number, margin: number): SheetLayout {
   const paper = paperSize(s), gap = Math.max(0, s.gap), labelH = printedLabels(s).trim() ? LABEL_H : 0;
+  // The frame is part of each copy: the gap and margin are kept outside it, the label goes below it.
+  const f = Math.max(0, s.frame || 0), f2 = 2 * f;
   const aw = paper.w - 2 * margin, ah = paper.h - 2 * margin;
   let cols: number, rows: number, w: number;
   if (s.fit === 'grid') {
     cols = Math.max(1, Math.round(s.cols)); rows = Math.max(1, Math.round(s.rows));
-    w = Math.min((aw - (cols - 1) * gap) / cols, ((ah - (rows - 1) * gap) / rows - labelH) * ratio);
+    w = Math.min((aw - (cols - 1) * gap) / cols - f2, ((ah - (rows - 1) * gap) / rows - labelH - f2) * ratio);
   } else {
     w = s.photoW;
-    cols = Math.floor((aw + gap) / (w + gap) + 1e-9);
-    rows = Math.floor((ah + gap) / (w / ratio + labelH + gap) + 1e-9);
+    cols = Math.floor((aw + gap) / (w + f2 + gap) + 1e-9);
+    rows = Math.floor((ah + gap) / (w / ratio + f2 + labelH + gap) + 1e-9);
   }
   const h = w / ratio;
-  const fail = (error: string): SheetLayout => ({ paper, cols: 0, rows: 0, photo: { w: 0, h: 0 }, labelH, cells: [], error });
+  const fail = (error: string): SheetLayout => ({ paper, cols: 0, rows: 0, photo: { w: 0, h: 0 }, labelH, frame: f, cells: [], error });
   if (!(aw > 0 && ah > 0)) return fail('The border is wider than the paper.');
   if (!(w > 0.1) || cols < 1 || rows < 1) {
     return fail(s.fit === 'grid' ? 'That many photos don’t fit on this paper.' : 'A photo that size doesn’t fit on this paper.');
   }
   if (cols * rows > MAX_SHEET_PHOTOS) return fail(`That’s more than ${MAX_SHEET_PHOTOS} photos. Make them bigger.`);
-  const gw = cols * w + (cols - 1) * gap, gh = rows * (h + labelH) + (rows - 1) * gap;
-  const x0 = (paper.w - gw) / 2, y0 = (paper.h - gh) / 2;
+  const gw = cols * (w + f2) + (cols - 1) * gap, gh = rows * (h + f2 + labelH) + (rows - 1) * gap;
+  const x0 = (paper.w - gw) / 2 + f, y0 = (paper.h - gh) / 2 + f;
   const cells = Array.from({ length: cols * rows }, (_, i) => ({
-    x: x0 + (i % cols) * (w + gap), y: y0 + Math.floor(i / cols) * (h + labelH + gap),
+    x: x0 + (i % cols) * (w + f2 + gap), y: y0 + Math.floor(i / cols) * (h + f2 + labelH + gap),
   }));
-  return { paper, cols, rows, photo: { w, h }, labelH, cells, error: null };
+  return { paper, cols, rows, photo: { w, h }, labelH, frame: f, cells, error: null };
 }

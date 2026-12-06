@@ -35,6 +35,20 @@ describe('sheetLayout', () => {
     near(l.cells[4].x - l.cells[3].x, 2.25);
   });
 
+  it('keeps a frame around each photo, with the gap and margin outside it', () => {
+    // 2 in photos with a 0.25 in frame are 2.5 in wide each; 7.5 in usable width, 0.25 gap → 2 across.
+    const l = sheetLayout(sheet({ fit: 'size', photoW: 2, gap: 0.25, frame: 0.25 }), 2 / 3, 0.5);
+    expect([l.cols, l.rows]).toEqual([2, 2]);
+    near(l.cells[1].x - l.cells[0].x, 2 + 0.5 + 0.25);
+    // Centred with the frame counted in: equal paper outside the frames left and right.
+    near(l.cells[0].x - 0.25, 8.5 - (l.cells[1].x + 2 + 0.25));
+    // Grid photos shrink to make room for the frame.
+    const plain = sheetLayout(sheet({ cols: 2, rows: 3 }), 5 / 7, 0.5);
+    const framed = sheetLayout(sheet({ cols: 2, rows: 3, frame: 0.125 }), 5 / 7, 0.5);
+    near(framed.photo.h, plain.photo.h - 0.25);
+    near(framed.cells[0].y, 0.5 + 0.125);
+  });
+
   it('makes room for labels under each photo', () => {
     const plain = sheetLayout(sheet({ fit: 'size', photoW: 2, gap: 0.25 }), 2 / 3, 0.5);
     const labelled = sheetLayout(sheet({ fit: 'size', photoW: 2, gap: 0.25, showLabels: true, labels: '15, 30' }), 2 / 3, 0.5);
