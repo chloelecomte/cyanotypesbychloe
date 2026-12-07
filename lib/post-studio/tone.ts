@@ -17,11 +17,17 @@ export type Edit = {
   flatten: number;
   exposure: number; contrast: number; highlights: number; shadows: number;
   warmth: number; tint: number; saturation: number;
+  /**
+   * The blues alone, each −1 to 1: their hue (right towards turquoise, left towards violet), how
+   * strong they are and how light. Near-neutral tones, like the paper, are left as they are.
+   */
+  blueHue: number; blueSat: number; blueLight: number;
 };
 
 export const NO_EDIT: Edit = {
   black: 0, light: null, flatten: 0,
   exposure: 0, contrast: 0, highlights: 0, shadows: 0, warmth: 0, tint: 0, saturation: 0,
+  blueHue: 0, blueSat: 0, blueLight: 0,
 };
 
 /** Where the paper ends up: a touch under pure white, so the paper's texture survives. */
@@ -210,6 +216,7 @@ export function applyEdit(px: Pixels, e: Edit): Pixels {
   const black = e.black / 255, span = 1 / Math.max(0.05, 1 - black);
   const lut = toneCurve(e), sat = 1 + e.saturation;
   const flat = e.light && e.flatten > 0;
+  const blues = !!(e.blueHue || e.blueSat || e.blueLight);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = (y * w + x) * 4, f = flat ? lightGain(e.light, e.flatten, x, y, w, h) : 1;
@@ -221,11 +228,65 @@ export function applyEdit(px: Pixels, e: Edit): Pixels {
         const l = luma(r, g, b);
         r = l + (r - l) * sat; g = l + (g - l) * sat; b = l + (b - l) * sat;
       }
+      if (blues) [r, g, b] = adjustBlue(r, g, b, e);
       out[i] = r * 255; out[i + 1] = g * 255; out[i + 2] = b * 255; out[i + 3] = 255;
     }
   }
   return { data: out, width: w, height: h };
 }
+/** How far the Blues hue slider, at ±1, turns the blues (in degrees). */
+const BLUE_TURN = 15;
+/** The centre of the blues (degrees, red 0, green 120, blue 240) and how far either side they reach. */
+const BLUE_CENTRE = 228, BLUE_REACH = 80;
+/** Colours less colourful than this (0–1) are left alone, so slightly tinted paper doesn't shift. */
+const BLUE_MIN = 0.05;
+const SQ3 = Math.sqrt(3);
+
+/**
+ * The share of a colour (0–1, channels 0–1) that counts as blue: by its hue, fading out towards
+ * cyan-green and magenta, and by its colourfulness, so the paper and near-greys stay out of it.
+ */
+export function blueWeight(r: number, g: number, b: number) {
+  // Hue and chroma around the grey axis: the same axis the hue turn rotates about.
+  const x = r - (g + b) / 2, y = (SQ3 / 2) * (g - b);
+  const chroma = Math.hypot(x, y);
+  if (chroma < BLUE_MIN) return 0;
+  let d = Math.abs(((Math.atan2(y, x) * 180) / Math.PI + 360) % 360 - BLUE_CENTRE);
+  if (d > 180) d = 360 - d;
+  if (d >= BLUE_REACH) return 0;
+  const byHue = 0.5 + 0.5 * Math.cos((Math.PI * d) / BLUE_REACH);
+  const t = Math.min(1, (chroma - BLUE_MIN) / 0.11), byChroma = t * t * (3 - 2 * t);
+  return byHue * byChroma;
+}
+
+/** The Blues sliders on one colour (channels 0–1). */
+function adjustBlue(r: number, g: number, b: number, e: Edit): [number, number, number] {
+  const w = blueWeight(r, g, b);
+  if (w <= 0) return [r, g, b];
+  // Hue: turn about the grey axis, which keeps the colour's average level and its strength.
+  // Turquoise is towards green, so it's a turn backwards from blue.
+  if (e.blueHue) {
+    const a = (-e.blueHue * BLUE_TURN * w * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a) / SQ3, k = (1 - c) / 3;
+    [r, g, b] = [
+      r * (c + k) + g * (k - s) + b * (k + s),
+      r * (k + s) + g * (c + k) + b * (k - s),
+      r * (k - s) + g * (k + s) + b * (c + k),
+    ];
+  }
+  if (e.blueSat) {
+    const l = luma(r, g, b), f = 1 + e.blueSat * w;
+    r = l + (r - l) * f; g = l + (g - l) * f; b = l + (b - l) * f;
+  }
+  if (e.blueLight) {
+    // Lighter lifts towards white, darker scales down, so the hue holds either way.
+    const t = e.blueLight * w * 0.5;
+    if (t > 0) { r += (1 - r) * t; g += (1 - g) * t; b += (1 - b) * t; }
+    else { r *= 1 + t; g *= 1 + t; b *= 1 + t; }
+  }
+  const cl = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+  return [cl(r), cl(g), cl(b)];
+}
+
 const clampIdx = (v: number) => (v <= 0 ? 0 : v >= 1 ? 1023 : Math.round(v * 1023));
 
 /**

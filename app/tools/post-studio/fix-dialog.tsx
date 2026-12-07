@@ -489,6 +489,11 @@ function ColourStep({ base, edit, setEdit }: { base: Pixels | null; edit: Edit; 
         <SliderRow label="Tint" value={edit.tint} min={-1} max={1} step={0.01} def={0} format={signed} onChange={v => setEdit({ tint: v })} hint="Left is greener, right more magenta." />
         <SliderRow label="Saturation" value={edit.saturation} min={-1} max={1} step={0.01} def={0} format={signed} onChange={v => setEdit({ saturation: v })} />
         <SliderRow label="Black point" value={edit.black} min={0} max={90} step={1} def={0} format={v => String(Math.round(v))} onChange={v => setEdit({ black: v })} hint="Darkens the deepest tones. Phone photos lift the shadows a little; this takes it back out." />
+
+        <SubHeading>Blues</SubHeading>
+        <SliderRow label="Hue" value={edit.blueHue} min={-1} max={1} step={0.01} def={0} format={signed} onChange={v => setEdit({ blueHue: v })} hint="Right turns the blues towards turquoise, left towards violet. Only changes the blues: the paper stays white." />
+        <SliderRow label="Saturation" value={edit.blueSat} min={-1} max={1} step={0.01} def={0} format={signed} onChange={v => setEdit({ blueSat: v })} hint="How strong the blues are, leaving the paper alone." />
+        <SliderRow label="Lightness" value={edit.blueLight} min={-1} max={1} step={0.01} def={0} format={signed} onChange={v => setEdit({ blueLight: v })} hint="Lightens or deepens the blues, leaving the paper alone." />
       </aside>
     </div>
   );
