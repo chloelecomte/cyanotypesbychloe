@@ -38,6 +38,13 @@ export default function Home() {
         <p>
           <Link className="button-link" href="/tools/print-studio">Open Print Studio</Link>
         </p>
+        <p>
+          <b>Bouquet Studio</b> keeps a garden of scanned pressed flowers and garden photos, cut out from their
+          background, and arranges them into bouquets with simple vases, ready to become a negative.
+        </p>
+        <p>
+          <Link className="button-link" href="/tools/bouquet-studio">Open Bouquet Studio</Link>
+        </p>
       </section>
     </>
   );
