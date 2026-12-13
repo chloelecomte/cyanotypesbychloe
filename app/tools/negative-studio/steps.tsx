@@ -193,7 +193,7 @@ function BackgroundControls() {
         <CheckRow id={gapsId} checked={bg.gaps} onChange={gaps => setBackground({ gaps })} className="mt-3">
           Also remove gaps inside the subject
         </CheckRow>
-        <Tip className="mt-1.5">For background showing between crossing stems and leaves, which the tolerance can&apos;t reach. Small light spots in the subject stay.</Tip>
+        <Tip className="mt-1.5">For background showing between crossing stems and leaves, which the tolerance can&apos;t reach. Small light spots that aren&apos;t quite the background colour stay.</Tip>
         <SliderRow label="Edge softness" value={bg.soften} min={0} max={10} step={0.5} def={def.soften} format={v => v.toFixed(1)}
           hint="Blends the subject's edge into the background instead of cutting it sharply."
           onChange={soften => setBackground({ soften })} />

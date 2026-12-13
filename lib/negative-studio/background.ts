@@ -43,11 +43,13 @@ export function edgeColor(rgba: Uint8ClampedArray, w: number, h: number): RGB {
 export function backgroundMask(
   rgba: Uint8ClampedArray, w: number, h: number, bg: Pick<Background, 'tolerance' | 'soften'> & { gaps?: boolean },
 ) {
-  const n = w * h, [kr, kg, kb] = edgeColor(rgba, w, h), t2 = bg.tolerance * bg.tolerance * 3;
-  const near = new Uint8Array(n);
+  const n = w * h, [kr, kg, kb] = edgeColor(rgba, w, h);
+  // Each pixel's distance from the background colour (RMS over the channels), and whether it's within tolerance.
+  const dist = new Uint8Array(n), near = new Uint8Array(n);
   for (let i = 0, j = 0; i < n; i++, j += 4) {
     const dr = rgba[j] - kr, dg = rgba[j + 1] - kg, db = rgba[j + 2] - kb;
-    near[i] = dr * dr + dg * dg + db * db <= t2 ? 1 : 0;
+    dist[i] = Math.min(255, Math.round(Math.sqrt((dr * dr + dg * dg + db * db) / 3)));
+    near[i] = dist[i] <= bg.tolerance ? 1 : 0;
   }
   const alpha = new Uint8ClampedArray(n).fill(255), queue = new Int32Array(n);
   // Flood the background in from every edge pixel that matches.
@@ -62,21 +64,26 @@ export function backgroundMask(
     if (i >= w) push(i - w);
     if (i < n - w) push(i + w);
   }
-  // Gaps: enclosed areas of background colour, big enough not to be a highlight in the subject.
+  // Gaps: enclosed areas within tolerance of the background colour. One that is, on average, the
+  // background colour itself (a gap between stems on a flat backdrop) goes whatever its size; one
+  // that is only close to it (a highlight, a pale petal) goes only if it's big.
   if (bg.gaps) {
-    const minGap = Math.max(16, Math.round(n * 1e-3));
+    const minGap = Math.max(16, Math.round(n * 1e-3)), minSpeck = Math.max(4, Math.round(n * 2e-5));
+    const plain = bg.tolerance / 3;
     for (let s = 0; s < n; s++) {
       if (!near[s] || !alpha[s]) continue;
-      let end = 0; queue[end++] = s; alpha[s] = 0;
+      let end = 0, sum = 0; queue[end++] = s; alpha[s] = 0;
       for (let q = 0; q < end; q++) {
         const i = queue[q], x = i % w;
+        sum += dist[i];
         const visit = (k: number) => { if (near[k] && alpha[k]) { alpha[k] = 0; queue[end++] = k; } };
         if (x > 0) visit(i - 1);
         if (x < w - 1) visit(i + 1);
         if (i >= w) visit(i - w);
         if (i < n - w) visit(i + w);
       }
-      if (end < minGap) for (let q = 0; q < end; q++) alpha[queue[q]] = 255;
+      const gap = end >= minGap || (end >= minSpeck && sum / end <= plain);
+      if (!gap) for (let q = 0; q < end; q++) alpha[queue[q]] = 255;
     }
   }
   // Specks: islands of "subject" too small to be part of it.
