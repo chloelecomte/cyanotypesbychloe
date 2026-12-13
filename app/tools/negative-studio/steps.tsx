@@ -178,7 +178,7 @@ function ToneStep() {
 
 function BackgroundControls() {
   const { settings: { background: bg }, active, setBackground } = useStudio();
-  const id = useId(), def = DEFAULT_SETTINGS.background;
+  const id = useId(), gapsId = useId(), def = DEFAULT_SETTINGS.background;
   return (
     <>
       <SubHeading>Background</SubHeading>
@@ -190,6 +190,10 @@ function BackgroundControls() {
         <SliderRow label="Tolerance" value={bg.tolerance} min={2} max={120} step={1} def={def.tolerance} format={v => String(Math.round(v))}
           hint="How different from the background a colour can be and still be removed. Raise it if shadows or a tint around the edges stay; lower it if the subject's edges get eaten."
           onChange={tolerance => setBackground({ tolerance })} />
+        <CheckRow id={gapsId} checked={bg.gaps} onChange={gaps => setBackground({ gaps })} className="mt-3">
+          Also remove gaps inside the subject
+        </CheckRow>
+        <Tip className="mt-1.5">For background showing between crossing stems and leaves, which the tolerance can&apos;t reach. Small light spots in the subject stay.</Tip>
         <SliderRow label="Edge softness" value={bg.soften} min={0} max={10} step={0.5} def={def.soften} format={v => v.toFixed(1)}
           hint="Blends the subject's edge into the background instead of cutting it sharply."
           onChange={soften => setBackground({ soften })} />

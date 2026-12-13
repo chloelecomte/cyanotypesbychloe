@@ -33,6 +33,23 @@ describe('background removal', () => {
     expect(at(50, 50)).toBe(255);
   });
 
+  it('removes enclosed gaps when asked, but not small highlights', () => {
+    const GRAY = [228, 228, 228];
+    const d = image(100, 100, WHITE, set => {
+      rect(set, 10, 10, 90, 90, PETAL);
+      rect(set, 20, 20, 50, 50, GRAY); // a gap between stems: enclosed, slightly gray
+      rect(set, 70, 70, 72, 72, WHITE); // a small highlight
+    });
+    const off = backgroundMask(d, 100, 100, { tolerance: 45, soften: 0 });
+    expect(off[35 * 100 + 35]).toBe(255);
+    const on = backgroundMask(d, 100, 100, { tolerance: 45, gaps: true, soften: 0 });
+    const at = (x: number, y: number) => on[y * 100 + x];
+    expect(at(35, 35)).toBe(0);
+    expect(at(71, 71)).toBe(255);
+    expect(at(60, 60)).toBe(255);
+    expect(at(5, 5)).toBe(0);
+  });
+
   it('drops dust specks on the background', () => {
     const d = image(100, 100, WHITE, set => {
       rect(set, 20, 20, 80, 80, PETAL);
