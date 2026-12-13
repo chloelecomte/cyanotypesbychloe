@@ -7,10 +7,15 @@ export type Background = {
   on: boolean;
   /** How far a colour may be from the background's and still count as background (0–255, RGB distance). */
   tolerance: number;
+  /**
+   * Also remove gaps: background-coloured areas enclosed by the subject (between crossing stems
+   * and leaves…), which the flood in from the edges can't reach. Small ones (highlights) stay.
+   */
+  gaps: boolean;
   /** Edge softness, in thousandths of the image's long side. */
   soften: number;
 };
-export const DEFAULT_BACKGROUND: Background = { on: false, tolerance: 45, soften: 1 };
+export const DEFAULT_BACKGROUND: Background = { on: false, tolerance: 45, gaps: false, soften: 1 };
 
 /** The background colour: the median of the pixels along the image's edges. */
 export function edgeColor(rgba: Uint8ClampedArray, w: number, h: number): RGB {
@@ -32,9 +37,12 @@ export function edgeColor(rgba: Uint8ClampedArray, w: number, h: number): RGB {
 /**
  * How much of each pixel is subject: 255 = subject, 0 = background. The background is everything
  * close in colour to the edges' colour *and* connected to the edges, so light areas inside the
- * subject stay. Small specks (dust on a scan) are dropped, and the edge is softened.
+ * subject stay — unless `gaps` is on, when enclosed background-coloured areas of some size go too.
+ * Small specks (dust on a scan) are dropped, and the edge is softened.
  */
-export function backgroundMask(rgba: Uint8ClampedArray, w: number, h: number, bg: Pick<Background, 'tolerance' | 'soften'>) {
+export function backgroundMask(
+  rgba: Uint8ClampedArray, w: number, h: number, bg: Pick<Background, 'tolerance' | 'soften'> & { gaps?: boolean },
+) {
   const n = w * h, [kr, kg, kb] = edgeColor(rgba, w, h), t2 = bg.tolerance * bg.tolerance * 3;
   const near = new Uint8Array(n);
   for (let i = 0, j = 0; i < n; i++, j += 4) {
@@ -53,6 +61,23 @@ export function backgroundMask(rgba: Uint8ClampedArray, w: number, h: number, bg
     if (x < w - 1) push(i + 1);
     if (i >= w) push(i - w);
     if (i < n - w) push(i + w);
+  }
+  // Gaps: enclosed areas of background colour, big enough not to be a highlight in the subject.
+  if (bg.gaps) {
+    const minGap = Math.max(16, Math.round(n * 1e-3));
+    for (let s = 0; s < n; s++) {
+      if (!near[s] || !alpha[s]) continue;
+      let end = 0; queue[end++] = s; alpha[s] = 0;
+      for (let q = 0; q < end; q++) {
+        const i = queue[q], x = i % w;
+        const visit = (k: number) => { if (near[k] && alpha[k]) { alpha[k] = 0; queue[end++] = k; } };
+        if (x > 0) visit(i - 1);
+        if (x < w - 1) visit(i + 1);
+        if (i >= w) visit(i - w);
+        if (i < n - w) visit(i + w);
+      }
+      if (end < minGap) for (let q = 0; q < end; q++) alpha[queue[q]] = 255;
+    }
   }
   // Specks: islands of "subject" too small to be part of it.
   const minArea = Math.max(4, Math.round(n * 2e-4)), seen = new Uint8Array(n);
