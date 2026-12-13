@@ -12,7 +12,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { withPhys } from '@/lib/negative-studio/files';
 import { download } from '@/lib/negative-studio/output';
 import { NO_VIEW } from '@/lib/panels/geometry';
-import { downloadAll, encode, renderPanel } from '@/lib/panels/panels';
+import { canvasLimit, downloadAll, encode, renderPanel } from '@/lib/panels/panels';
 import {
   ARRANGEMENTS, DPIS, drawPanel, effectivePpi, fittingDpi, jpegWithDpi, overallSize, panelPixels, printName, RATIOS, SIZES,
   type PrintDesign, type RatioId, type SizeId,
@@ -24,16 +24,6 @@ import type { PrintState } from './print-studio';
 const onItem = 'data-[state=on]:bg-primary data-[state=on]:text-primary-foreground';
 const BORDER_COLORS = [['#ffffff', 'White'], ['#f4efe4', 'Paper'], ['#000000', 'Black']] as const;
 const BLEEDS = [[0, 'None'], [0.125, '⅛ in · 3 mm'], [0.25, '¼ in · 6 mm']] as const;
-
-/**
- * The largest canvas this browser will draw. Safari (and every browser on iPhone and iPad) stops at
- * 16.7 megapixels; the others go much higher.
- */
-function canvasLimit() {
-  const ua = navigator.userAgent;
-  const webkit = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg|Firefox/.test(ua);
-  return webkit ? { area: 16_777_216, side: 16_384 } : { area: 268_435_456, side: 32_767 };
-}
 
 export function PrintPanel({ s }: { s: PrintState }) {
   const { design: d } = s;

@@ -15,6 +15,13 @@ Built with Next.js, hosted on Vercel, with Supabase for the database and GitHub 
 - `/tools/print-studio` is **Print Studio**, which splits one photo across prints hung together (diptych,
   triptych, grids), cropping across the wall gaps, with optional borders and bleed, and saves a
   full-resolution JPEG or PNG per print with its dpi set. Browser-only and behind sign-in, like Post Studio.
+- `/tools/bouquet-studio` is **Bouquet Studio**: a "garden" of scanned pressed flowers and garden photos,
+  each cut out from its background (automatic removal plus an erase/keep brush; scans with several
+  flowers are split into one flower each) and named, and bouquets arranged from them on a chosen paper
+  size with simple vase shapes, optionally filled with an uploaded pattern, with snapping guides for
+  centring. A bouquet saves as a dpi-tagged PNG or opens straight in Negative Studio. Flowers, patterns and
+  bouquets are saved to the account (Supabase tables plus the private `garden` storage bucket) and the
+  images are kept in the browser (IndexedDB) so they load quickly; behind sign-in.
 
 ## Development
 
@@ -61,11 +68,14 @@ app/auth/                   OAuth callback and sign-out
 app/tools/negative-studio/  the studio page (auth-gated): React components and state
 app/tools/post-studio/      Post Studio (auth-gated, browser-only); shares the studio's theme and controls
 app/tools/print-studio/     Print Studio (auth-gated, browser-only); same theme and controls
+app/tools/bouquet-studio/   Bouquet Studio (auth-gated): Garden, cut-out editor, arrangement, saved bouquets
 components/ui/              shadcn/ui components (Tailwind), used by the studio
 lib/negative-studio/        pipeline, canvas drawing, file formats, cloud persistence
 lib/panels/                 shared: photo crop geometry, and cutting one scene into panels (slides, prints)
 lib/post-studio/            Instagram formats, collage and carousel layout, drawing and export
 lib/print-studio/           print sizes, wall layout across gaps, per-print drawing, dpi in JPEG/PNG
+lib/bouquet-studio/         cut-outs, vase shapes, bouquet layout and drawing, Garden storage (Supabase)
+lib/handoff.ts              passes an image from one studio to another across a page load
 lib/supabase/               Supabase clients for server, browser and proxy
 proxy.ts                    refreshes the session; sends signed-out visitors of /tools to /login
 supabase/migrations/        database schema with row-level security

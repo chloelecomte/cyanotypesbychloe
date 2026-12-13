@@ -61,3 +61,13 @@ export async function downloadAll(files: { blob: Blob; name: string }[], save: (
     if (i < files.length - 1) await new Promise(r => setTimeout(r, 400));
   }
 }
+
+/**
+ * The largest canvas this browser will draw. Safari (and every browser on iPhone and iPad) stops at
+ * 16.7 megapixels; the others go much higher.
+ */
+export function canvasLimit() {
+  const ua = navigator.userAgent;
+  const webkit = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg|Firefox/.test(ua);
+  return webkit ? { area: 16_777_216, side: 16_384 } : { area: 268_435_456, side: 32_767 };
+}

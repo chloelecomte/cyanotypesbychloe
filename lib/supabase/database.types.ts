@@ -148,6 +148,50 @@ export type Database = {
         Update: { user_id?: string; settings?: Json; updated_at?: string };
         Relationships: [];
       };
+      garden_flowers: {
+        Row: {
+          id: string;
+          user_id: string;
+          name: string;
+          notes: string;
+          cut: Json;
+          original_path: string;
+          cutout_path: string;
+          edits_path: string | null;
+          width: number;
+          height: number;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id?: string;
+          name: string;
+          notes?: string;
+          cut: Json;
+          original_path: string;
+          cutout_path: string;
+          edits_path?: string | null;
+          width: number;
+          height: number;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database['public']['Tables']['garden_flowers']['Insert']>;
+        Relationships: [];
+      };
+      vase_patterns: {
+        Row: { id: string; user_id: string; name: string; image_path: string; width: number; height: number; created_at: string };
+        Insert: { id?: string; user_id?: string; name: string; image_path: string; width: number; height: number; created_at?: string };
+        Update: Partial<Database['public']['Tables']['vase_patterns']['Insert']>;
+        Relationships: [];
+      };
+      bouquets: {
+        Row: { id: string; user_id: string; name: string; design: Json; thumbnail: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; user_id?: string; name: string; design: Json; thumbnail?: string | null; created_at?: string; updated_at?: string };
+        Update: Partial<Database['public']['Tables']['bouquets']['Insert']>;
+        Relationships: [];
+      };
     };
     Views: { [_ in never]: never };
     Functions: {

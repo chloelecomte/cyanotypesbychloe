@@ -19,6 +19,7 @@ import {
 } from '@/lib/negative-studio/negatives';
 import { cyanotypePreview, download, jpeg, type Photo } from '@/lib/negative-studio/output';
 import { deleteFile, loadSession, saveFile, saveSession, type StoredSession } from '@/lib/negative-studio/photo-store';
+import { HANDOFF_PARAM, takeFile } from '@/lib/handoff';
 import {
   curveFn, fitCurve as fitCurveFor, LINEAR, readingsToDarkness, responseFn as responseFor, toneFn as toneFor,
 } from '@/lib/negative-studio/pipeline';
@@ -301,6 +302,22 @@ function useStudioState({ user, data, repo }: { user: StudioUser; data: StudioDa
     window.addEventListener('pagehide', now);
     return () => { document.removeEventListener('visibilitychange', now); window.removeEventListener('pagehide', now); };
   }, [restoring, user.id]);
+
+  // An image sent from another studio (a bouquet from Bouquet Studio) opens in a new tab once the saved photos are back.
+  const handedOff = useRef(false);
+  useEffect(() => {
+    if (restoring || handedOff.current) return;
+    handedOff.current = true;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has(HANDOFF_PARAM)) return;
+    url.searchParams.delete(HANDOFF_PARAM);
+    window.history.replaceState(null, '', url);
+    takeFile()
+      .then(f => f && loadFile(f))
+      .catch(() => toast.error("The image from the other studio couldn't be opened", { description: 'Download it there and open it here instead.' }));
+    // Once, when restoring is done; loadFile only reads state through set().
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restoring]);
 
   // ---------- Saved negatives (the library) and project files ----------
   const [negatives, setNegatives] = useState<SavedNegative[] | null>(null);
